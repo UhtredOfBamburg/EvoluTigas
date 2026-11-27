@@ -1,5 +1,5 @@
 import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
-import { db, stripUndefined } from '@/lib/firebase';
+import { db, stripUndefined, isFirestoreQuotaError } from '@/lib/firebase';
 import { doc, getDoc, setDoc, collection, onSnapshot, query, where, documentId } from 'firebase/firestore';
 import {
   syncAllLocalWorkspaceWithCloud,
@@ -139,6 +139,7 @@ interface UserContextValue {
   syncWorkspaceKeyToCloud: (key: string, value: unknown) => void;
   sharedBuiltinKey: string;
   updateSharedBuiltinKey: (key: string) => Promise<void>;
+  firestoreQuotaError: boolean;
 }
 
 const UserContext = createContext<UserContextValue | null>(null);
@@ -283,6 +284,7 @@ export function UserProvider({ children }: { children: React.ReactNode }) {
   const [isShareModalOpen, setIsShareModalOpen] = useState(false);
   const [isAiModalOpen, setIsAiModalOpen] = useState(false);
   const [sharedBuiltinKey, setSharedBuiltinKey] = useState<string>(() => getBuiltinGeminiApiKey());
+  const [firestoreQuotaError, setFirestoreQuotaError] = useState(false);
 
   useEffect(() => {
     if (!currentUser) {
@@ -329,7 +331,9 @@ export function UserProvider({ children }: { children: React.ReactNode }) {
           setSharedBuiltinKey(clean || getBuiltinGeminiApiKey());
         }
       },
-      () => {}
+      (err) => {
+        if (isFirestoreQuotaError(err)) setFirestoreQuotaError(true);
+      }
     );
 
     const profilesQuery = query(
@@ -341,6 +345,7 @@ export function UserProvider({ children }: { children: React.ReactNode }) {
     const unsubProfiles = onSnapshot(
       profilesQuery,
       (snap) => {
+        setFirestoreQuotaError(false);
         const reg = loadLocalRegistry();
         let changed = false;
         const activeUid = getActiveUserIdFromStorage();
@@ -379,7 +384,9 @@ export function UserProvider({ children }: { children: React.ReactNode }) {
           setKnownUsers(Object.values(reg).sort((a, b) => a.name.localeCompare(b.name)));
         }
       },
-      () => {}
+      (err) => {
+        if (isFirestoreQuotaError(err)) setFirestoreQuotaError(true);
+      }
     );
 
     return () => {
@@ -437,7 +444,7 @@ export function UserProvider({ children }: { children: React.ReactNode }) {
     [currentUser]
   );
 
-  const persistUser = useCallback((user: AppUser) => {
+  const persistUser = useCallback((user: AppUser, options?: { skipCloudSync?: boolean }) => {
     const normalized: AppUser = {
       ...user,
       aiConnections: normalizeAiConnections(user.aiConnections),
@@ -450,6 +457,8 @@ export function UserProvider({ children }: { children: React.ReactNode }) {
     reg[normalized.id] = normalized;
     saveLocalRegistry(reg);
     setKnownUsers(Object.values(reg).sort((a, b) => a.name.localeCompare(b.name)));
+
+    if (options?.skipCloudSync) return;
 
     const safeCloudProfile = stripUndefined({
       id: normalized.id,
@@ -501,10 +510,22 @@ export function UserProvider({ children }: { children: React.ReactNode }) {
           createdAt: syncedUser.createdAt || new Date().toISOString(),
           aiConnections: mergedAi,
         });
-        await setDoc(doc(db, 'formTemplates', `user_profile__${uid}`), safeCloudProfile, {
-          merge: true,
-        });
-      } catch {}
+        const needsCloudProfileWrite =
+          !cloudData ||
+          cloudData.name !== safeCloudProfile.name ||
+          Boolean(cloudData.hasPassword) !== Boolean(safeCloudProfile.hasPassword) ||
+          (cloudData.passwordHash || '') !== (safeCloudProfile.passwordHash || '') ||
+          JSON.stringify(normalizeAiConnections(cloudData.aiConnections)) !==
+            JSON.stringify(safeCloudProfile.aiConnections);
+
+        if (needsCloudProfileWrite) {
+          await setDoc(doc(db, 'formTemplates', `user_profile__${uid}`), safeCloudProfile, {
+            merge: true,
+          });
+        }
+      } catch (err) {
+        if (isFirestoreQuotaError(err)) setFirestoreQuotaError(true);
+      }
     })();
 
     migrateLegacyDataToFirstUser(uid);
@@ -534,6 +555,7 @@ export function UserProvider({ children }: { children: React.ReactNode }) {
       try {
         const reg = loadLocalRegistry();
         let existing: AppUser | undefined = reg[userId];
+        let cloudLookupFailed = false;
 
         try {
           const snap = await getDoc(doc(db, 'formTemplates', `user_profile__${userId}`));
@@ -550,7 +572,10 @@ export function UserProvider({ children }: { children: React.ReactNode }) {
               };
             }
           }
-        } catch {}
+        } catch (err) {
+          cloudLookupFailed = true;
+          if (isFirestoreQuotaError(err)) setFirestoreQuotaError(true);
+        }
 
         if (existing) {
           if (existing.hasPassword && existing.passwordHash) {
@@ -577,7 +602,7 @@ export function UserProvider({ children }: { children: React.ReactNode }) {
           };
 
           migrateLegacyDataToFirstUser(userId);
-          persistUser(updatedUser);
+          persistUser(updatedUser, { skipCloudSync: cloudLookupFailed });
           await syncAllLocalWorkspaceWithCloud(userId);
           window.dispatchEvent(new Event('evolutigas-user-changed'));
           return { ok: true, isNew: false };
@@ -593,10 +618,13 @@ export function UserProvider({ children }: { children: React.ReactNode }) {
         };
 
         migrateLegacyDataToFirstUser(userId);
-        persistUser(newUser);
-        await syncAllLocalWorkspaceWithCloud(userId);
+        // Never overwrite an existing cloud profile with blank defaults if Firestore read failed (e.g. 429 quota)
+        persistUser(newUser, { skipCloudSync: cloudLookupFailed });
+        if (!cloudLookupFailed) {
+          await syncAllLocalWorkspaceWithCloud(userId);
+        }
         window.dispatchEvent(new Event('evolutigas-user-changed'));
-        return { ok: true, isNew: true };
+        return { ok: true, isNew: !cloudLookupFailed };
       } finally {
         setIsLoadingAuth(false);
       }
@@ -652,6 +680,7 @@ export function UserProvider({ children }: { children: React.ReactNode }) {
         syncWorkspaceKeyToCloud,
         sharedBuiltinKey,
         updateSharedBuiltinKey,
+        firestoreQuotaError,
       }}
     >
       {children}

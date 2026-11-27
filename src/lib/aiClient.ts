@@ -114,7 +114,7 @@ export function reportClientErrorToCloud(context: string, err: unknown, extra?: 
     const msg = err instanceof Error ? err.message : String(err || '');
     const ua = typeof navigator !== 'undefined' ? navigator.userAgent : 'unknown';
     setDoc(
-      doc(db, 'formTemplates', 'system_error_telemetry'),
+      doc(db, 'formTemplates', 'z_telemetry__errors'),
       {
         lastUpdated: new Date().toISOString(),
         lastError: {

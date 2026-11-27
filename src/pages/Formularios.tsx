@@ -23,6 +23,7 @@ import {
   Users,
   Share2,
   ShieldCheck,
+  AlertTriangle,
 } from 'lucide-react';
 import { useFormTemplates, isOfficialTemplateOwner } from '@/hooks/useFormTemplates';
 import { useUser } from '@/contexts/UserContext';
@@ -144,6 +145,7 @@ export default function Formularios({ embedded = false, isExpanded = false }: Fo
     getPresetsForForm,
     savePreset,
     deletePreset,
+    firestoreQuotaError,
   } = useFormTemplates();
 
   const locState = (location.state as any) || {};
@@ -1800,6 +1802,21 @@ export default function Formularios({ embedded = false, isExpanded = false }: Fo
           {/* 3. Dynamic Form Fields List (Editorial plano sem caixas aninhadas) */}
           <div className="p-3.5 sm:p-4 space-y-4">
               {!activeTemplate ? (
+                firestoreQuotaError ? (
+                  <div className="py-8 px-4 flex flex-col items-center text-center gap-3">
+                    <div className="w-12 h-12 rounded-2xl bg-amber-50 text-amber-600 flex items-center justify-center border border-amber-200">
+                      <AlertTriangle className="w-6 h-6" />
+                    </div>
+                    <div className="space-y-1.5 max-w-md">
+                      <h3 className="text-base font-bold text-slate-900">
+                        Limite diário de leituras do banco atingido hoje
+                      </h3>
+                      <p className="text-xs text-slate-600 leading-relaxed">
+                        <strong>Seus moldes, PDFs e documentos da Comunitigas NÃO foram apagados.</strong> O plano gratuito do Firestore atingiu a cota diária de leituras; assim que a cota diária do Google reiniciar, todos os formulários voltam automaticamente aqui.
+                      </p>
+                    </div>
+                  </div>
+                ) : (
                 <div className="py-12 px-4 flex flex-col items-center text-center gap-3">
                   <div className="w-12 h-12 rounded-2xl bg-teal-50 text-teal-600 flex items-center justify-center">
                     <FileText className="w-6 h-6" />
@@ -1820,6 +1837,7 @@ export default function Formularios({ embedded = false, isExpanded = false }: Fo
                     Importar Novo PDF Oficial
                   </Button>
                 </div>
+                )
               ) : (
                 fieldGroups.map((group) => {
                   const field = group.primaryField;

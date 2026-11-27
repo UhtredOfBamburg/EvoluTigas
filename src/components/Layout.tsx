@@ -164,7 +164,7 @@ export default function Layout() {
       <header className="shrink-0 bg-white border-b border-[#E6E3DC] print:hidden z-40">
         <div className="max-w-[1680px] mx-auto px-3 sm:px-5 h-13 flex items-center justify-between gap-2">
           {/* Left: Brand + Primary Navigation */}
-          <div className="flex items-center gap-3 sm:gap-5 min-w-0">
+          <div className="flex items-center gap-2 lg:gap-4 min-w-0">
             <button
               type="button"
               onClick={() => navigate('/')}
@@ -191,7 +191,7 @@ export default function Layout() {
                   onFocus={() => preloadRoute(item.to)}
                   className={({ isActive }) =>
                     cn(
-                      'flex items-center gap-1.5 px-2 lg:px-2.5 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0',
+                      'flex items-center gap-1 lg:gap-1.5 px-1.5 lg:px-2.5 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0',
                       isActive
                         ? 'bg-teal-50 text-teal-900 border border-teal-200/80'
                         : 'text-slate-600 hover:text-slate-900 hover:bg-[#F4F2EC] border border-transparent'
@@ -216,7 +216,7 @@ export default function Layout() {
                   onClick={() => setIsModulesOpen((v) => !v)}
                   aria-expanded={isModulesOpen}
                   className={cn(
-                    'flex items-center gap-1 px-2 lg:px-2.5 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 border',
+                    'flex items-center gap-1 px-1.5 lg:px-2.5 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 border',
                     isModulesOpen || isOptionalRoute
                       ? 'bg-teal-50 text-teal-900 border-teal-200/80'
                       : 'text-slate-600 hover:text-slate-900 hover:bg-[#F4F2EC] border-transparent'
@@ -274,7 +274,7 @@ export default function Layout() {
             >
               <Search className="w-3.5 h-3.5 text-teal-700 shrink-0" />
               <span className="hidden xl:inline text-slate-500">Buscar...</span>
-              <kbd className="hidden sm:inline text-[10px] font-mono text-slate-400 bg-white px-1 py-0.2 rounded border border-slate-200">
+              <kbd className="hidden lg:inline text-[10px] font-mono text-slate-400 bg-white px-1 py-0.2 rounded border border-slate-200">
                 ⌘K
               </kbd>
             </button>

@@ -1,6 +1,6 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import type { FormTemplate, SavedFormPreset } from '@/types/formTemplate';
-import { db, stripUndefined } from '@/lib/firebase';
+import { db, stripUndefined, isFirestoreQuotaError } from '@/lib/firebase';
 import { collection, doc, setDoc, deleteDoc, onSnapshot, query, where, documentId } from 'firebase/firestore';
 import { getActiveUserIdFromStorage } from '@/contexts/UserContext';
 import { writeScopedLocalStorage } from '@/hooks/useLocalStorage';
@@ -180,6 +180,7 @@ export interface FormTemplatesContextValue {
   savePreset: (preset: SavedFormPreset) => void;
   deletePreset: (id: string) => void;
   getPresetsForForm: (formId: string) => SavedFormPreset[];
+  firestoreQuotaError: boolean;
 }
 
 const FormTemplatesContext = createContext<FormTemplatesContextValue | null>(null);
@@ -191,6 +192,7 @@ export function FormTemplatesProvider({ children }: { children: React.ReactNode 
     loadLocalCommunityTemplates()
   );
   const [presets, setPresets] = useState<SavedFormPreset[]>(() => loadLocalPresets(activeUserId));
+  const [firestoreQuotaError, setFirestoreQuotaError] = useState(false);
 
   const deletedIdsRef = useRef<Set<string>>(new Set());
   const uploadedRescueIdsRef = useRef<Set<string>>(new Set());
@@ -239,13 +241,15 @@ export function FormTemplatesProvider({ children }: { children: React.ReactNode 
     const unsubscribe = onSnapshot(
       q,
       (snapshot) => {
+        setFirestoreQuotaError(false);
         const chunkMap = new Map<string, Record<number, string>>();
         const allRawDocs: Array<FormTemplate & { pdfChunkCount?: number }> = [];
 
         snapshot.forEach((docSnap) => {
           if (
             docSnap.id.startsWith('user_profile__') ||
-            docSnap.id.startsWith('user_workspace__')
+            docSnap.id.startsWith('user_workspace__') ||
+            docSnap.id.startsWith('system_')
           ) {
             return;
           }
@@ -462,6 +466,7 @@ export function FormTemplatesProvider({ children }: { children: React.ReactNode 
       },
       (error) => {
         console.warn('Firestore snapshot fallback to localStorage:', error);
+        if (isFirestoreQuotaError(error)) setFirestoreQuotaError(true);
         setTemplates(loadLocalTemplates(uid));
         setCommunityTemplates(loadLocalCommunityTemplates());
       }
@@ -810,6 +815,7 @@ export function FormTemplatesProvider({ children }: { children: React.ReactNode 
       savePreset,
       deletePreset,
       getPresetsForForm,
+      firestoreQuotaError,
     }),
     [
       templates,
@@ -827,6 +833,7 @@ export function FormTemplatesProvider({ children }: { children: React.ReactNode 
       savePreset,
       deletePreset,
       getPresetsForForm,
+      firestoreQuotaError,
     ]
   );
 

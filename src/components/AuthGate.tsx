@@ -1,11 +1,11 @@
 import React, { useState } from 'react';
 import { useUser, AppUser } from '@/contexts/UserContext';
 import { Card, CardContent, CardHeader, CardTitle, Button, Input, Label } from '@/components/ui';
-import { Activity, User, Lock, ArrowRight, ShieldCheck, Sparkles, Users, Loader2 } from 'lucide-react';
+import { Activity, User, Lock, ArrowRight, ShieldCheck, Sparkles, Users, Loader2, AlertTriangle } from 'lucide-react';
 import { useToast } from '@/hooks/useToast';
 
 export function AuthGate({ children }: { children: React.ReactNode }) {
-  const { currentUser, knownUsers, isLoadingAuth, loginOrRegister } = useUser();
+  const { currentUser, knownUsers, isLoadingAuth, loginOrRegister, firestoreQuotaError } = useUser();
   const { toast } = useToast();
 
   const [name, setName] = useState('');
@@ -135,7 +135,7 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
               </Button>
             </form>
 
-            {knownUsers.length > 0 && (
+            {knownUsers.length > 0 ? (
               <div className="pt-3 border-t border-slate-100 space-y-2.5">
                 <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
                   Contas da turma já cadastradas:
@@ -155,7 +155,16 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
                   ))}
                 </div>
               </div>
-            )}
+            ) : firestoreQuotaError ? (
+              <div className="pt-3 border-t border-slate-100">
+                <div className="rounded-xl bg-amber-50 border border-amber-200 p-3 text-xs text-amber-900 flex items-start gap-2">
+                  <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                  <span>
+                    <strong>Banco em limite diário gratuito:</strong> nenhuma conta ou documento foi perdido, mas o limite diário gratuito de leituras do Firestore foi atingido hoje. Digite seu nome e senha normalmente acima — seus moldes e contas da nuvem voltam automaticamente após a renovação diária.
+                  </span>
+                </div>
+              </div>
+            ) : null}
 
             <div className="rounded-xl bg-slate-50 border border-slate-200/80 p-3.5 space-y-2 text-xs text-slate-600">
               <div className="flex items-start gap-2">
