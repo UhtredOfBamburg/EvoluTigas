@@ -33,6 +33,7 @@ interface PdfLiveViewerProps {
   title?: string;
   onDownload?: () => void;
   printTriggerRef?: React.MutableRefObject<(() => void) | null>;
+  compact?: boolean;
 }
 
 interface PageImage {
@@ -78,6 +79,7 @@ export function PdfLiveViewer({
   title = 'Documento.pdf',
   onDownload,
   printTriggerRef,
+  compact = false,
 }: PdfLiveViewerProps) {
   const [pages, setPages] = useState<PageImage[]>([]);
   const [isRendering, setIsRendering] = useState(false);
@@ -394,16 +396,28 @@ export function PdfLiveViewer({
           document.body
         )}
       {/* Universal PDF Viewer Top Toolbar (Chrome / Safari / iOS compatible) */}
-      <div className="min-h-11 bg-[#323639] px-2.5 sm:px-3 py-1.5 flex items-center justify-between gap-2 border-b border-black/30 shadow-xs shrink-0 z-10 flex-wrap">
+      <div
+        className={
+          compact
+            ? 'h-9 bg-[#323639] px-2.5 flex items-center justify-between gap-2 border-b border-black/30 shadow-xs shrink-0 z-10 flex-nowrap overflow-x-auto no-scrollbar'
+            : 'min-h-11 bg-[#323639] px-2.5 sm:px-3 py-1.5 flex items-center justify-between gap-2 border-b border-black/30 shadow-xs shrink-0 z-10 flex-wrap'
+        }
+      >
         {/* Left: Document title */}
-        <div className="flex items-center gap-2 min-w-0 max-w-[32%] sm:max-w-[35%]">
+        <div
+          className={
+            compact
+              ? 'hidden sm:flex items-center gap-1.5 min-w-0 max-w-[140px]'
+              : 'flex items-center gap-2 min-w-0 max-w-[32%] sm:max-w-[35%]'
+          }
+        >
           <span className="text-xs font-medium text-slate-200 truncate" title={title}>
             {title}
           </span>
         </div>
 
         {/* Center: Page counter & Zoom controls */}
-        <div className="flex items-center gap-1 sm:gap-1.5">
+        <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
           <div className="flex items-center gap-1 bg-black/25 px-2 py-0.5 rounded text-xs font-mono text-slate-200">
             <span>{currentPage}</span>
             <span className="text-slate-400">/</span>
@@ -415,20 +429,20 @@ export function PdfLiveViewer({
           <button
             type="button"
             onClick={() => setZoom((z) => Math.max(50, z - 15))}
-            className="p-1.5 rounded hover:bg-white/10 text-slate-200 transition-colors"
+            className="p-1 rounded hover:bg-white/10 text-slate-200 transition-colors"
             title="Diminuir zoom"
           >
             <ZoomOut className="w-3.5 h-3.5" />
           </button>
 
-          <span className="bg-black/25 px-1.5 sm:px-2 py-0.5 rounded text-[11px] font-mono min-w-[42px] text-center text-slate-200">
+          <span className="bg-black/25 px-1.5 py-0.5 rounded text-[11px] font-mono min-w-[40px] text-center text-slate-200">
             {zoom}%
           </span>
 
           <button
             type="button"
             onClick={() => setZoom((z) => Math.min(200, z + 15))}
-            className="p-1.5 rounded hover:bg-white/10 text-slate-200 transition-colors"
+            className="p-1 rounded hover:bg-white/10 text-slate-200 transition-colors"
             title="Aumentar zoom"
           >
             <ZoomIn className="w-3.5 h-3.5" />
@@ -437,7 +451,7 @@ export function PdfLiveViewer({
           <button
             type="button"
             onClick={() => setZoom(100)}
-            className="hidden sm:inline-flex p-1.5 rounded hover:bg-white/10 text-slate-200 transition-colors"
+            className="hidden sm:inline-flex p-1 rounded hover:bg-white/10 text-slate-200 transition-colors"
             title="Ajustar à largura (100%)"
           >
             <Maximize2 className="w-3.5 h-3.5" />
@@ -446,7 +460,7 @@ export function PdfLiveViewer({
           <button
             type="button"
             onClick={() => setRotation((r) => (r + 90) % 360)}
-            className="p-1.5 rounded hover:bg-white/10 text-slate-200 transition-colors"
+            className="p-1 rounded hover:bg-white/10 text-slate-200 transition-colors"
             title="Girar página"
           >
             <RotateCw className="w-3.5 h-3.5" />
@@ -454,13 +468,13 @@ export function PdfLiveViewer({
         </div>
 
         {/* Right: Share (iOS), Download, Print & Open in New Tab */}
-        <div className="flex items-center gap-1">
+        <div className="flex items-center gap-1 shrink-0">
           {isRendering && <Loader2 className="w-3.5 h-3.5 animate-spin text-teal-400 mr-1" />}
           {isIOS && (
             <button
               type="button"
               onClick={handleNativeShare}
-              className="p-1.5 rounded hover:bg-white/10 text-teal-300 transition-colors"
+              className="p-1 rounded hover:bg-white/10 text-teal-300 transition-colors"
               title="Compartilhar / Salvar em Arquivos (iOS)"
             >
               <Share2 className="w-3.5 h-3.5" />
@@ -469,7 +483,7 @@ export function PdfLiveViewer({
           <button
             type="button"
             onClick={handleOpenBlobInNewTab}
-            className="p-1.5 rounded hover:bg-white/10 text-slate-200 transition-colors"
+            className="p-1 rounded hover:bg-white/10 text-slate-200 transition-colors"
             title="Abrir PDF em nova guia"
           >
             <ExternalLink className="w-3.5 h-3.5" />
@@ -478,15 +492,15 @@ export function PdfLiveViewer({
             type="button"
             onClick={handleDownloadHospitalPdf}
             disabled={!pdfBytes || isGeneratingHospitalPdf}
-            className="px-2 py-1 rounded bg-white/10 hover:bg-white/20 text-[11px] font-medium text-teal-200 transition-colors disabled:opacity-50"
+            className="px-2 py-0.5 rounded bg-white/10 hover:bg-white/20 text-[11px] font-medium text-teal-200 transition-colors disabled:opacity-50 whitespace-nowrap"
             title="Baixar PDF Achatado (Modo Universal para impressoras antigas de hospital)"
           >
-            {isGeneratingHospitalPdf ? 'Gerando...' : 'PDF Hospitalar'}
+            {isGeneratingHospitalPdf ? 'Gerando...' : compact ? 'Hospitalar' : 'PDF Hospitalar'}
           </button>
           <button
             type="button"
             onClick={onDownload}
-            className="p-1.5 rounded hover:bg-white/10 text-slate-200 transition-colors"
+            className="p-1 rounded hover:bg-white/10 text-slate-200 transition-colors"
             title="Baixar PDF"
           >
             <Download className="w-3.5 h-3.5" />
@@ -495,7 +509,7 @@ export function PdfLiveViewer({
             type="button"
             onClick={handlePrint}
             disabled={isPreparingPrint}
-            className="p-1.5 rounded hover:bg-white/10 text-slate-200 transition-colors disabled:opacity-50"
+            className="p-1 rounded hover:bg-white/10 text-slate-200 transition-colors disabled:opacity-50"
             title="Imprimir PDF"
           >
             {isPreparingPrint ? (
@@ -511,7 +525,11 @@ export function PdfLiveViewer({
       <div
         ref={scrollContainerRef}
         onScroll={handleScroll}
-        className="flex-1 overflow-auto p-3 sm:p-6 flex flex-col items-center gap-5 [-webkit-overflow-scrolling:touch]"
+        className={
+          compact
+            ? 'flex-1 overflow-auto p-2 sm:p-3 flex flex-col items-center gap-3 [-webkit-overflow-scrolling:touch]'
+            : 'flex-1 overflow-auto p-3 sm:p-6 flex flex-col items-center gap-5 [-webkit-overflow-scrolling:touch]'
+        }
       >
         {renderError ? (
           <div className="flex flex-col items-center justify-center h-full text-slate-200 gap-3 text-center max-w-sm px-4">

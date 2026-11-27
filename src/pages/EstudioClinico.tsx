@@ -304,15 +304,15 @@ export default function EstudioClinico() {
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
         {/* LEFT PANE: Active Patient Demographics + Anamnese / Exames / Guia */}
         <section
-          className={cn(
-            'space-y-3',
+          className={
             expandSide === 'right'
               ? 'hidden'
-              : expandSide === 'left'
-              ? 'lg:col-span-12'
-              : 'lg:col-span-6',
-            mobilePane === 'left' ? 'block' : 'hidden lg:block'
-          )}
+              : cn(
+                  'space-y-3',
+                  expandSide === 'left' ? 'lg:col-span-12' : 'lg:col-span-6',
+                  mobilePane === 'left' ? 'block' : 'hidden lg:block'
+                )
+          }
         >
           {/* Patient Demographic Header Card (syncs live with Formulários PDF!) */}
           <div className="rounded-xl border border-[#E6E3DC] bg-white p-3 sm:p-3.5 shadow-2xs space-y-2.5">
@@ -795,15 +795,15 @@ export default function EstudioClinico() {
 
         {/* RIGHT PANE: Real Formulários Workspace + Live PDF Preview */}
         <section
-          className={cn(
-            'space-y-2',
+          className={
             expandSide === 'left'
               ? 'hidden'
-              : expandSide === 'right'
-              ? 'lg:col-span-12'
-              : 'lg:col-span-6',
-            mobilePane === 'right' ? 'block' : 'hidden lg:block'
-          )}
+              : cn(
+                  'space-y-2',
+                  expandSide === 'right' ? 'lg:col-span-12' : 'lg:col-span-6',
+                  mobilePane === 'right' ? 'block' : 'hidden lg:block'
+                )
+          }
         >
           <div className="hidden lg:flex items-center justify-between px-1">
             <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
