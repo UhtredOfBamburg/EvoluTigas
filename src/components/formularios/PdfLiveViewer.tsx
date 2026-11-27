@@ -203,42 +203,62 @@ export function PdfLiveViewer({
     };
   }, [basePdfBytes, baseCacheKey, rotation, isIOS, compact, useInstantOverlayMode]);
 
-  // 2. Render filled PDF bytes (used directly when overlay is off/rotated AND keeps #pdf-print-portal ready in background)
+  // 2. Render filled PDF bytes (immediately when overlay is off/rotated, or in browser idle time for Ctrl+P portal)
   useEffect(() => {
     if (!pdfBytes || pdfBytes.length === 0) return;
 
     let cancelled = false;
+    let timerId: ReturnType<typeof setTimeout> | null = null;
+    let idleId: number | null = null;
+
     if (!useInstantOverlayMode) {
       setIsRendering(true);
       setRenderError(null);
     }
 
     const desiredScale = compact ? (isIOS ? 1.4 : 1.65) : isIOS ? 1.65 : 2.1;
-    renderPdfPagesToImages(pdfBytes, rotation, desiredScale, compact ? 0.88 : 0.92)
-      .then((renderedPages) => {
-        if (cancelled) return;
-        setPages(renderedPages);
-        if (currentPage > renderedPages.length) {
-          setCurrentPage(1);
-        }
-      })
-      .catch((err: any) => {
-        if (
-          !cancelled &&
-          !useInstantOverlayMode &&
-          err?.name !== 'RenderingCancelledException' &&
-          !String(err?.message || '').includes('Worker was destroyed')
-        ) {
-          console.error('Error rendering live PDF bytes:', err);
-          setRenderError('Não foi possível renderizar a prévia na tela.');
-        }
-      })
-      .finally(() => {
-        if (!cancelled && !useInstantOverlayMode) setIsRendering(false);
-      });
+    const runRasterize = () => {
+      if (cancelled) return;
+      renderPdfPagesToImages(pdfBytes, rotation, desiredScale, compact ? 0.88 : 0.92)
+        .then((renderedPages) => {
+          if (cancelled) return;
+          setPages(renderedPages);
+          if (currentPage > renderedPages.length) {
+            setCurrentPage(1);
+          }
+        })
+        .catch((err: any) => {
+          if (
+            !cancelled &&
+            !useInstantOverlayMode &&
+            err?.name !== 'RenderingCancelledException' &&
+            !String(err?.message || '').includes('Worker was destroyed')
+          ) {
+            console.error('Error rendering live PDF bytes:', err);
+            setRenderError('Não foi possível renderizar a prévia na tela.');
+          }
+        })
+        .finally(() => {
+          if (!cancelled && !useInstantOverlayMode) setIsRendering(false);
+        });
+    };
+
+    if (!useInstantOverlayMode) {
+      runRasterize();
+    } else if (typeof window !== 'undefined' && typeof (window as any).requestIdleCallback === 'function') {
+      idleId = (window as any).requestIdleCallback(runRasterize, { timeout: 1500 });
+    } else {
+      timerId = globalThis.setTimeout(runRasterize, 250);
+    }
 
     return () => {
       cancelled = true;
+      if (idleId !== null && typeof window !== 'undefined' && typeof (window as any).cancelIdleCallback === 'function') {
+        (window as any).cancelIdleCallback(idleId);
+      }
+      if (timerId !== null) {
+        globalThis.clearTimeout(timerId);
+      }
     };
   }, [pdfBytes, rotation, isIOS, compact, useInstantOverlayMode]);
 

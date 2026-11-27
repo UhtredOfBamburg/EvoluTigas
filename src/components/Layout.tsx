@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { Suspense, lazy, useEffect, useRef, useState } from 'react';
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import {
   Stethoscope,
@@ -22,12 +22,38 @@ import {
   Columns2,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
-import { useUser } from '@/contexts/UserContext';
+import { useUser, getProviderLabel } from '@/contexts/UserContext';
 import { usePatientTabs } from '@/contexts/PatientTabsContext';
-import { GlobalModals, getProviderLabel } from '@/components/ExternalAiModal';
 import { PWAInstallButton, OfflineIndicator } from '@/components/PWAInstallButton';
-import { GlobalCommandPalette } from '@/components/GlobalCommandPalette';
 import { useLocalStorage } from '@/hooks/useLocalStorage';
+
+const LazyGlobalCommandPalette = lazy(() =>
+  import('@/components/GlobalCommandPalette').then((m) => ({ default: m.GlobalCommandPalette }))
+);
+const LazyGlobalModals = lazy(() =>
+  import('@/components/ExternalAiModal').then((m) => ({ default: m.GlobalModals }))
+);
+
+const ROUTE_PRELOADERS: Record<string, () => Promise<unknown>> = {
+  '/formularios': () => import('@/pages/Formularios'),
+  '/prescricoes': () => import('@/pages/Prescricoes'),
+  '/transcritor': () => import('@/pages/TranscritorExames'),
+  '/calculadoras': () => import('@/pages/Calculadoras'),
+  '/enfermaria': () => import('@/pages/Enfermaria/EnfermariaList'),
+  '/ambulatorio': () => import('@/pages/Ambulatorio'),
+  '/ai-tools': () => import('@/pages/AiTools'),
+  '/formularios/novo': () => import('@/pages/formularios/CriarFormulario'),
+  '/dashboard': () => import('@/pages/Dashboard'),
+};
+const preloadedRoutes = new Set<string>();
+function preloadRoute(to: string) {
+  if (preloadedRoutes.has(to)) return;
+  const loader = ROUTE_PRELOADERS[to];
+  if (loader) {
+    preloadedRoutes.add(to);
+    void loader();
+  }
+}
 
 export default function Layout() {
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
@@ -46,7 +72,9 @@ export default function Layout() {
     logout,
     dailyLimit,
     remainingToday,
+    isShareModalOpen,
     setIsShareModalOpen,
+    isAiModalOpen,
     setIsAiModalOpen,
   } = useUser();
 
@@ -118,10 +146,7 @@ export default function Layout() {
   ];
 
   const mobileBottomNav = [
-    { to: '/', icon: Columns2, label: 'Estúdio Dual', mobileLabel: 'Estúdio' },
-    { to: '/formularios', icon: FileText, label: 'Formulários', mobileLabel: 'PDFs' },
-    { to: '/prescricoes', icon: BookOpenCheck, label: 'Prescrições', mobileLabel: 'Guias' },
-    { to: '/calculadoras', icon: Calculator, label: 'Calculadoras', mobileLabel: 'Calcs' },
+    ...primaryNav.filter((item) => item.to !== '/transcritor'),
     { to: '/enfermaria', icon: Activity, label: 'Enfermaria', mobileLabel: 'Enferm.' },
   ];
 
@@ -129,14 +154,8 @@ export default function Layout() {
     (m) => location.pathname === m.to || location.pathname.startsWith(`${m.to}/`)
   );
 
-  const preloadedModulesRef = useRef(false);
   const preloadOptionalModules = () => {
-    if (preloadedModulesRef.current) return;
-    preloadedModulesRef.current = true;
-    void import('@/pages/Enfermaria/EnfermariaList');
-    void import('@/pages/Ambulatorio');
-    void import('@/pages/Calculadoras');
-    void import('@/pages/AiTools');
+    optionalModules.forEach((m) => preloadRoute(m.to));
   };
 
   return (
@@ -168,6 +187,8 @@ export default function Layout() {
                   key={item.to}
                   to={item.to}
                   end={item.to === '/'}
+                  onMouseEnter={() => preloadRoute(item.to)}
+                  onFocus={() => preloadRoute(item.to)}
                   className={({ isActive }) =>
                     cn(
                       'flex items-center gap-1.5 px-2 lg:px-2.5 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0',
@@ -242,6 +263,12 @@ export default function Layout() {
             <button
               type="button"
               onClick={() => setIsCommandOpen(true)}
+              onMouseEnter={() => {
+                void import('@/components/GlobalCommandPalette');
+              }}
+              onFocus={() => {
+                void import('@/components/GlobalCommandPalette');
+              }}
               className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs bg-[#F9F8F5] hover:bg-[#EFECE5] text-slate-600 border border-[#E6E3DC] transition-colors"
               title="Buscar aba, leito, protocolo ou calculadora (Ctrl+K)"
             >
@@ -480,11 +507,19 @@ export default function Layout() {
       {/* Offline Banner */}
       <OfflineIndicator />
 
-      {/* Global Search Palette (Ctrl+K) */}
-      <GlobalCommandPalette isOpen={isCommandOpen} onClose={() => setIsCommandOpen(false)} />
+      {/* Global Search Palette (Ctrl+K) — lazy loaded on first open */}
+      {isCommandOpen && (
+        <Suspense fallback={null}>
+          <LazyGlobalCommandPalette isOpen={isCommandOpen} onClose={() => setIsCommandOpen(false)} />
+        </Suspense>
+      )}
 
-      {/* Global Modals (Google Gemini & Share with Classmates) */}
-      <GlobalModals />
+      {/* Global Modals (Google Gemini & Share with Classmates) — lazy loaded on demand */}
+      {(isAiModalOpen || isShareModalOpen) && (
+        <Suspense fallback={null}>
+          <LazyGlobalModals />
+        </Suspense>
+      )}
     </div>
   );
 }

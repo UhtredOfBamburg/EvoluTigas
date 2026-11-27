@@ -16,10 +16,8 @@ import {
   Copy,
   Check,
   FolderKanban,
-  Bed,
   Pencil,
   Calendar,
-  ChevronDown,
   Printer,
   Columns2,
   Users,
@@ -32,30 +30,27 @@ import {
   usePatientTabs,
   resolveSemanticFormTemplate,
   buildPatientAutofillValues,
+  todayBr,
 } from '@/contexts/PatientTabsContext';
-import { useEnfermariaPatients } from '@/hooks/useEnfermariaPatients';
 import { useAiGenerate } from '@/hooks/useAiGenerate';
 import { useToast } from '@/hooks/useToast';
 import { copyToClipboard } from '@/lib/utils';
 import {
-  generateFilledPdf,
-  generateBaseTemplatePdf,
-  downloadPdfBytes,
   formatMedicationsToText,
   formatDateBr,
   groupMirroredFields,
   isPrescriptionField,
   isRequestedExamsField,
   isDateField,
+  getDefaultFieldFontSize,
+  getDefaultFieldAlignment,
   isHalfSheetSingleViaTemplate,
-  isReceitaTemplate,
-  isControleEspecialTemplate,
-  isExamFormTemplate,
   ensureReceitaDateField,
   type BasePageLayout,
   type VerticalAlignMode,
   type HalfSheetLayoutMode,
-} from '@/lib/generateFilledPdf';
+} from '@/lib/formFieldHelpers';
+import { generateFilledPdf, generateBaseTemplatePdf, downloadPdfBytes } from '@/lib/generateFilledPdf';
 import { prepareFileInlineData } from '@/lib/fileToBase64';
 import { PdfLiveViewer } from '@/components/formularios/PdfLiveViewer';
 import { ExamSelectorBlock } from '@/components/formularios/ExamSelectorBlock';
@@ -86,13 +81,21 @@ const QUANTIDADE_SUGGESTIONS = [
   'USO ÚNICO',
 ];
 
-function todayBr(): string {
-  const now = new Date();
-  const dd = String(now.getDate()).padStart(2, '0');
-  const mm = String(now.getMonth() + 1).padStart(2, '0');
-  const yyyy = now.getFullYear();
-  return `${dd}/${mm}/${yyyy}`;
-}
+const VIA_OPTIONS = [
+  'Oral',
+  'Sublingual',
+  'Intravenosa',
+  'Intramuscular',
+  'Subcutânea',
+  'Tópica',
+  'Inalatória',
+  'Nasal',
+  'Oftálmica',
+  'Intravaginal',
+  'SNG / Oral',
+  'Uso Interno',
+  'Uso Externo',
+] as const;
 
 function brDateToIso(br: string): string {
   const match = (br || '').trim().match(/^(\d{2})\/(\d{2})\/(\d{4})$/);
@@ -105,38 +108,6 @@ function maskDateBrInput(raw: string): string {
   if (digits.length <= 2) return digits;
   if (digits.length <= 4) return `${digits.slice(0, 2)}/${digits.slice(2)}`;
   return `${digits.slice(0, 2)}/${digits.slice(2, 4)}/${digits.slice(4, 8)}`;
-}
-
-function resolveFormTemplate(targetType: string, list: FormTemplate[]): FormTemplate | undefined {
-  if (!targetType || list.length === 0) return undefined;
-  const exact = list.find((t) => t.id === targetType);
-  if (exact) return exact;
-
-  if (targetType === 'receita_controle') {
-    return list.find((t) => isControleEspecialTemplate(t)) || list.find((t) => isReceitaTemplate(t));
-  }
-  if (targetType === 'receita_simples') {
-    return (
-      list.find((t) => isReceitaTemplate(t) && !isControleEspecialTemplate(t)) ||
-      list.find((t) => isReceitaTemplate(t))
-    );
-  }
-  if (targetType === 'pedido_exames') {
-    return list.find((t) => isExamFormTemplate(t));
-  }
-  if (targetType === 'encaminhamento') {
-    return list.find((t) =>
-      (t.name || '')
-        .toLowerCase()
-        .normalize('NFD')
-        .replace(/[\u0300-\u036f]/g, '')
-        .includes('encaminh')
-    );
-  }
-  if (targetType === 'aih') {
-    return list.find((t) => isAihTemplate(t));
-  }
-  return undefined;
 }
 
 export interface FormulariosProps {
@@ -175,9 +146,6 @@ export default function Formularios({ embedded = false, isExpanded = false }: Fo
     deletePreset,
   } = useFormTemplates();
 
-  const { patients } = useEnfermariaPatients();
-  const internados = patients.filter((p) => p.status === 'internado');
-
   const locState = (location.state as any) || {};
   const [embeddedView, setEmbeddedView] = useState<'split' | 'fields' | 'preview'>('split');
   const [editingDocTitleId, setEditingDocTitleId] = useState<string | null>(null);
@@ -193,7 +161,15 @@ export default function Formularios({ embedded = false, isExpanded = false }: Fo
   const [editingTplName, setEditingTplName] = useState<string>('');
 
   const [activeTemplate, setActiveTemplate] = useState<FormTemplate | null>(null);
-  const [isLoadingTemplate, setIsLoadingTemplate] = useState<boolean>(false);
+
+  const toggleTemplatesPanelTab = (tab: 'meus' | 'comunitigas') => {
+    if (isManagingTemplates && templatesPanelTab === tab) {
+      setIsManagingTemplates(false);
+    } else {
+      setTemplatesPanelTab(tab);
+      setIsManagingTemplates(true);
+    }
+  };
 
   const [templateValues, setTemplateValues] = useState<Record<string, string>>({});
   const [fieldFontSizes, setFieldFontSizes] = useState<Record<string, number>>({});
@@ -351,20 +327,17 @@ export default function Formularios({ embedded = false, isExpanded = false }: Fo
         setFormType(custom.id);
       }
       setActiveTemplate(normalizeAihTemplate(ensureReceitaDateField(custom)));
-      setIsLoadingTemplate(false);
       return;
     }
 
     if (templates.length > 0 && (!target || !templates.some((t) => t.id === target))) {
       setFormType(templates[0].id);
       setActiveTemplate(normalizeAihTemplate(ensureReceitaDateField(templates[0])));
-      setIsLoadingTemplate(false);
       return;
     }
 
     setActiveTemplate(null);
     setPdfBytes(null);
-    setIsLoadingTemplate(false);
   }, [activeDoc?.templateId, formType, templates]);
 
   // Hydrate form state whenever activeTab, activeDoc, or activeTemplate changes
@@ -382,18 +355,8 @@ export default function Formularios({ embedded = false, isExpanded = false }: Fo
     const initialValues: Record<string, string> = {};
 
     activeTemplate.fields.forEach((f) => {
-      const lower = f.label.toLowerCase();
-      const isReqDate =
-        isDateField(f) &&
-        !lower.includes('nascimento') &&
-        !lower.includes('fornecedor') &&
-        !lower.includes('comprador') &&
-        !lower.includes('dispensa') &&
-        !lower.includes('entrega');
-      initialSizes[f.id] = activeDoc.fieldFontSizes?.[f.id] || f.fontSize || (isReqDate ? 12.06 : 10);
-      initialAligns[f.id] =
-        activeDoc.fieldAlignments?.[f.id] ||
-        (f.slashDateSlots || f.combCells || f.combCellX ? 'middle' : 'bottom');
+      initialSizes[f.id] = activeDoc.fieldFontSizes?.[f.id] ?? getDefaultFieldFontSize(f);
+      initialAligns[f.id] = activeDoc.fieldAlignments?.[f.id] || getDefaultFieldAlignment(f);
 
       const draftVal = savedValues[f.id];
       if (draftVal !== undefined && draftVal !== '') {
@@ -565,6 +528,9 @@ export default function Formularios({ embedded = false, isExpanded = false }: Fo
   }, [activeTemplate, halfSheetMode]);
 
   // 2. Mantém pdfBytes vetorial atualizado em background lento para Ctrl+P / downloads sem travar a digitação
+  const pdfBytesRef = useRef<Uint8Array | null>(null);
+  pdfBytesRef.current = pdfBytes;
+
   const syncedPdfSigRef = useRef<string>('');
   const latestPdfBuildRef = useRef<{
     sig: string;
@@ -582,9 +548,13 @@ export default function Formularios({ embedded = false, isExpanded = false }: Fo
     halfSheetMode: 'half_blank_form',
   });
 
-  const currentRenderSig = activeTemplate
-    ? JSON.stringify([activeTemplate.id, halfSheetMode, templateValues, fieldFontSizes, fieldAlignments])
-    : '';
+  const currentRenderSig = React.useMemo(
+    () =>
+      activeTemplate
+        ? JSON.stringify([activeTemplate.id, halfSheetMode, templateValues, fieldFontSizes, fieldAlignments])
+        : '',
+    [activeTemplate, halfSheetMode, templateValues, fieldFontSizes, fieldAlignments]
+  );
   latestPdfBuildRef.current = {
     sig: currentRenderSig,
     template: activeTemplate,
@@ -629,8 +599,8 @@ export default function Formularios({ embedded = false, isExpanded = false }: Fo
   const ensureLatestPdfBytes = React.useCallback(async (): Promise<Uint8Array | null> => {
     const snap = latestPdfBuildRef.current;
     if (!snap.template) return null;
-    if (pdfBytes && syncedPdfSigRef.current === snap.sig) {
-      return pdfBytes;
+    if (pdfBytesRef.current && syncedPdfSigRef.current === snap.sig) {
+      return pdfBytesRef.current;
     }
     const bytes = await generateFilledPdf(snap.template, snap.values, {
       fieldFontSizes: snap.fieldFontSizes,
@@ -640,7 +610,7 @@ export default function Formularios({ embedded = false, isExpanded = false }: Fo
     syncedPdfSigRef.current = snap.sig;
     setPdfBytes(bytes);
     return bytes;
-  }, [pdfBytes]);
+  }, []);
 
   // Group fields across 1ª Via and 2ª Via so the user fills each field only once
   const fieldGroups = React.useMemo(
@@ -821,50 +791,12 @@ export default function Formularios({ embedded = false, isExpanded = false }: Fo
     }
   };
 
-  const handlePullEnfermariaPatient = (patientId: string) => {
-    if (!patientId || !activeTemplate) return;
-    const chosen = patients.find((p) => p.id === patientId);
-    if (!chosen) return;
-
-    setTemplateValues((prev) => {
-      const next = { ...prev };
-      fieldGroups.forEach((g) => {
-        const lower = g.label.toLowerCase();
-        if (lower.includes('paciente') || g.primaryField.id === 'nome') {
-          g.fields.forEach((f) => {
-            next[f.id] = chosen.name;
-          });
-        }
-        if (lower.includes('idade') && chosen.age) {
-          g.fields.forEach((f) => {
-            next[f.id] = `${chosen.age} anos`;
-          });
-        }
-        if (lower.includes('leito') && chosen.bed) {
-          g.fields.forEach((f) => {
-            next[f.id] = chosen.bed;
-          });
-        }
-        if (
-          (lower.includes('indica') || lower.includes('hipótese') || lower.includes('diagnostico') || lower.includes('diagnóstico')) &&
-          chosen.diagnosis
-        ) {
-          g.fields.forEach((f) => {
-            next[f.id] = chosen.diagnosis;
-          });
-        }
-      });
+  const updateMedication = (index: number, patch: Partial<MedicationItem>) => {
+    setMedications((prev) => {
+      const next = [...prev];
+      next[index] = { ...next[index], ...patch };
       return next;
     });
-
-    if (!activeTab.nome.trim() && chosen.name) {
-      updateActivePatient({ nome: chosen.name });
-    }
-
-    setAiContextText(
-      `Paciente: ${chosen.name}, ${chosen.age} anos, sexo ${chosen.sex}, internado no ${chosen.bed}.\nHipótese Diagnóstica: ${chosen.diagnosis}.\nComorbidades: ${chosen.comorbidades || 'Nega'}.\nAntibióticos/Medicações: ${chosen.antibioticos || 'N/A'}.`
-    );
-    toast(`Dados de ${chosen.name} conectados ao formulário!`, 'success');
   };
 
   const handleRunAiAutoFill = async () => {
@@ -994,6 +926,19 @@ export default function Formularios({ embedded = false, isExpanded = false }: Fo
 
   const formPresets = activeTemplate ? getPresetsForForm(activeTemplate.id) : [];
   const isDualCompact = embedded && !isExpanded;
+  const liveOverlayPayload = React.useMemo(
+    () =>
+      activeTemplate
+        ? {
+            template: activeTemplate,
+            values: templateValues,
+            fieldFontSizes,
+            fieldAlignments,
+            halfSheetMode,
+          }
+        : null,
+    [activeTemplate, templateValues, fieldFontSizes, fieldAlignments, halfSheetMode]
+  );
 
   const quickDocTemplates: Array<{ label: string; type: string }> = [
     { label: '+ Receita', type: 'receita_simples' },
@@ -1185,14 +1130,7 @@ export default function Formularios({ embedded = false, isExpanded = false }: Fo
 
               <button
                 type="button"
-                onClick={() => {
-                  if (isManagingTemplates && templatesPanelTab === 'meus') {
-                    setIsManagingTemplates(false);
-                  } else {
-                    setTemplatesPanelTab('meus');
-                    setIsManagingTemplates(true);
-                  }
-                }}
+                onClick={() => toggleTemplatesPanelTab('meus')}
                 className={`h-8 px-2.5 rounded-md border text-[11px] font-medium inline-flex items-center gap-1 transition-colors ${
                   isManagingTemplates
                     ? 'bg-teal-50 text-teal-900 border-teal-300'
@@ -1239,14 +1177,7 @@ export default function Formularios({ embedded = false, isExpanded = false }: Fo
             <Button
               variant="outline"
               size="sm"
-              onClick={() => {
-                if (isManagingTemplates && templatesPanelTab === 'comunitigas') {
-                  setIsManagingTemplates(false);
-                } else {
-                  setTemplatesPanelTab('comunitigas');
-                  setIsManagingTemplates(true);
-                }
-              }}
+              onClick={() => toggleTemplatesPanelTab('comunitigas')}
               className={`text-xs border-[#E6E3DC] ${
                 isManagingTemplates && templatesPanelTab === 'comunitigas'
                   ? 'bg-teal-50 text-teal-800 border-teal-300'
@@ -1259,14 +1190,7 @@ export default function Formularios({ embedded = false, isExpanded = false }: Fo
             <Button
               variant="outline"
               size="sm"
-              onClick={() => {
-                if (isManagingTemplates && templatesPanelTab === 'meus') {
-                  setIsManagingTemplates(false);
-                } else {
-                  setTemplatesPanelTab('meus');
-                  setIsManagingTemplates(true);
-                }
-              }}
+              onClick={() => toggleTemplatesPanelTab('meus')}
               className={`text-xs border-[#E6E3DC] ${
                 isManagingTemplates && templatesPanelTab === 'meus'
                   ? 'bg-teal-50 text-teal-800 border-teal-300'
@@ -1875,11 +1799,7 @@ export default function Formularios({ embedded = false, isExpanded = false }: Fo
 
           {/* 3. Dynamic Form Fields List (Editorial plano sem caixas aninhadas) */}
           <div className="p-3.5 sm:p-4 space-y-4">
-              {isLoadingTemplate ? (
-                <div className="py-12 flex items-center justify-center text-slate-400 gap-2 text-sm">
-                  <Loader2 className="w-5 h-5 animate-spin" /> Carregando estrutura do formulário...
-                </div>
-              ) : !activeTemplate ? (
+              {!activeTemplate ? (
                 <div className="py-12 px-4 flex flex-col items-center text-center gap-3">
                   <div className="w-12 h-12 rounded-2xl bg-teal-50 text-teal-600 flex items-center justify-center">
                     <FileText className="w-6 h-6" />
@@ -1906,15 +1826,13 @@ export default function Formularios({ embedded = false, isExpanded = false }: Fo
                   const groupFields = group.fields;
                   const currentVal =
                     groupFields.map((f) => templateValues[f.id]).find((v) => v !== undefined && v !== '') || '';
-                  const currentPt = fieldFontSizes[field.id] ?? field.fontSize ?? 10;
                   const isPresc = isPrescriptionField(field, activeTemplate);
                   const isDate = isDateField(field);
                   const isBirthDate = isDate && group.label.toLowerCase().includes('nascimento');
-                  const defaultFieldPt = isDate && !isBirthDate ? 12.06 : 10;
-                  const effectivePt = fieldFontSizes[field.id] ?? field.fontSize ?? defaultFieldPt;
+                  const defaultFieldPt = getDefaultFieldFontSize(field);
+                  const effectivePt = fieldFontSizes[field.id] ?? defaultFieldPt;
                   const currentAlign: VerticalAlignMode =
-                    fieldAlignments[field.id] ||
-                    (field.slashDateSlots || field.combCells || field.combCellX ? 'middle' : 'bottom');
+                    fieldAlignments[field.id] || getDefaultFieldAlignment(field);
                   const isExamList = isRequestedExamsField(field, activeTemplate);
                   const isSexoField =
                     group.label.toLowerCase().includes('sexo') && field.type !== 'checkbox';
@@ -1947,7 +1865,7 @@ export default function Formularios({ embedded = false, isExpanded = false }: Fo
                           <div className="flex items-center gap-1 text-[11px] text-slate-400 shrink-0">
                             <button
                               type="button"
-                              onClick={() => adjustGroupFontSize(groupFields, -0.5, field.fontSize || defaultFieldPt)}
+                              onClick={() => adjustGroupFontSize(groupFields, -0.5, defaultFieldPt)}
                               className="px-1.5 py-0.5 rounded hover:bg-[#F4F2EC] hover:text-slate-800 transition-colors font-semibold"
                               title="Diminuir fonte"
                             >
@@ -1958,7 +1876,7 @@ export default function Formularios({ embedded = false, isExpanded = false }: Fo
                             </span>
                             <button
                               type="button"
-                              onClick={() => adjustGroupFontSize(groupFields, 0.5, field.fontSize || defaultFieldPt)}
+                              onClick={() => adjustGroupFontSize(groupFields, 0.5, defaultFieldPt)}
                               className="px-1.5 py-0.5 rounded hover:bg-[#F4F2EC] hover:text-slate-800 transition-colors font-semibold"
                               title="Aumentar fonte"
                             >
@@ -2051,51 +1969,23 @@ export default function Formularios({ embedded = false, isExpanded = false }: Fo
                                     <select
                                       value={med.via}
                                       aria-label="Via de administração"
-                                      onChange={(e) => {
-                                        const next = [...medications];
-                                        next[index] = { ...next[index], via: e.target.value };
-                                        setMedications(next);
-                                      }}
+                                      onChange={(e) => updateMedication(index, { via: e.target.value })}
                                       className="w-full h-9 rounded-lg border border-[#E6E3DC] bg-white px-2.5 text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-teal-600"
                                     >
-                                      <option value="Oral">Oral</option>
-                                      <option value="Sublingual">Sublingual</option>
-                                      <option value="Intravenosa">Intravenosa</option>
-                                      <option value="Intramuscular">Intramuscular</option>
-                                      <option value="Subcutânea">Subcutânea</option>
-                                      <option value="Tópica">Tópica</option>
-                                      <option value="Inalatória">Inalatória</option>
-                                      <option value="Nasal">Nasal</option>
-                                      <option value="Oftálmica">Oftálmica</option>
-                                      <option value="Intravaginal">Intravaginal</option>
-                                      <option value="SNG / Oral">SNG / Oral</option>
-                                      <option value="Uso Interno">Uso Interno</option>
-                                      <option value="Uso Externo">Uso Externo</option>
-                                      {![
-                                        'Oral',
-                                        'Sublingual',
-                                        'Intravenosa',
-                                        'Intramuscular',
-                                        'Subcutânea',
-                                        'Tópica',
-                                        'Inalatória',
-                                        'Nasal',
-                                        'Oftálmica',
-                                        'Intravaginal',
-                                        'SNG / Oral',
-                                        'Uso Interno',
-                                        'Uso Externo',
-                                      ].includes(med.via) && <option value={med.via}>{med.via}</option>}
+                                      {VIA_OPTIONS.map((v) => (
+                                        <option key={v} value={v}>
+                                          {v}
+                                        </option>
+                                      ))}
+                                      {!VIA_OPTIONS.includes(med.via as (typeof VIA_OPTIONS)[number]) && (
+                                        <option value={med.via}>{med.via}</option>
+                                      )}
                                     </select>
 
                                     <Input
                                       list="quantidade-suggestions"
                                       value={med.quantidade}
-                                      onChange={(e) => {
-                                        const next = [...medications];
-                                        next[index] = { ...next[index], quantidade: e.target.value };
-                                        setMedications(next);
-                                      }}
+                                      onChange={(e) => updateMedication(index, { quantidade: e.target.value })}
                                       placeholder="Qtd (CONTÍNUO, 1 CAIXA...)"
                                       className="sm:col-span-2 h-9 rounded-lg bg-white border-[#E6E3DC] text-xs"
                                     />
@@ -2103,22 +1993,14 @@ export default function Formularios({ embedded = false, isExpanded = false }: Fo
 
                                   <Input
                                     value={med.item}
-                                    onChange={(e) => {
-                                      const next = [...medications];
-                                      next[index] = { ...next[index], item: e.target.value };
-                                      setMedications(next);
-                                    }}
+                                    onChange={(e) => updateMedication(index, { item: e.target.value })}
                                     placeholder="Medicamento e dose (ex: ENALAPRIL 10MG)"
                                     className="h-9 rounded-lg bg-white border-[#E6E3DC] text-sm font-medium"
                                   />
 
                                   <Input
                                     value={med.posologia}
-                                    onChange={(e) => {
-                                      const next = [...medications];
-                                      next[index] = { ...next[index], posologia: e.target.value };
-                                      setMedications(next);
-                                    }}
+                                    onChange={(e) => updateMedication(index, { posologia: e.target.value })}
                                     placeholder="Posologia (ex: TOMAR 1 COMP DE 12/12H)"
                                     className="h-9 rounded-lg bg-white border-[#E6E3DC] text-xs"
                                   />
@@ -2559,17 +2441,7 @@ export default function Formularios({ embedded = false, isExpanded = false }: Fo
                 basePdfBytes={basePdfState?.bytes}
                 baseCacheKey={basePdfState?.cacheKey}
                 pageLayouts={basePdfState?.pageLayouts}
-                liveOverlay={
-                  activeTemplate
-                    ? {
-                        template: activeTemplate,
-                        values: templateValues,
-                        fieldFontSizes,
-                        fieldAlignments,
-                        halfSheetMode,
-                      }
-                    : null
-                }
+                liveOverlay={liveOverlayPayload}
                 onEnsurePdfBytes={ensureLatestPdfBytes}
                 title={`${activeTemplate?.name || 'Documento'}.pdf`}
                 onDownload={handleDownloadPdf}

@@ -1,351 +1,28 @@
 import { PDFDocument, PDFFont, PDFPage, StandardFonts, rgb } from 'pdf-lib';
 import type { jsPDF as JsPDFType } from 'jspdf';
-import type { FormField, FormTemplate, MedicationItem } from '@/types/formTemplate';
-import { isAihTemplate, normalizeAihTemplate } from '@/lib/aihFieldsLayout';
+import type { FormTemplate } from '@/types/formTemplate';
+import { normalizeAihTemplate } from '@/lib/aihFieldsLayout';
+import {
+  CHECKED_VALUES,
+  computeRequestedExamArea,
+  ensureReceitaDateField,
+  formatDateBr,
+  getCombCellBoundsNorm,
+  getDefaultFieldAlignment,
+  getDefaultFieldFontSize,
+  isHalfSheetSingleViaTemplate,
+  isRequestedExamsField,
+  parseRequestedExamItems,
+  parseSlashDateParts,
+  resolveMirroredFormData,
+  sanitizeWinAnsi,
+  type BasePageLayout,
+  type GeneratePdfOptions,
+  type HalfSheetLayoutMode,
+  type VerticalAlignMode,
+} from '@/lib/formFieldHelpers';
 
-export const CHECKED_VALUES = new Set(['true', 'sim', 'on', '1', 'x', 'yes', 'marcado']);
-
-export interface CanonicalFieldGroup {
-  key: string;
-  label: string;
-  primaryField: FormField;
-  fields: FormField[];
-}
-
-/**
- * Strips "1ª Via", "2ª Via", "(Retenção da Farmácia)", "(Orientação ao Paciente)", "(cópia)", etc.
- * so that corresponding fields on 1st and 2nd copies share the same clean label.
- */
-export function cleanViaLabel(rawLabel: string): string {
-  const s = (rawLabel || '')
-    // Remove parentheticals mentioning via, cópia, retenção, orientação, farmácia
-    .replace(
-      /\(\s*(?:[^)]*\b(?:1[ªa°]?|2[ªa°]?|3[ªa°]?|primeira|segunda|terceira|via|c[oó]pia|reten[cç][aã]o|orienta[cç][aã]o|farm[aá]cia)\b[^)]*)\)/gi,
-      ''
-    )
-    // Remove standalone "1ª via - ...", "... - 2ª via", "via 1", "via da farmácia", etc.
-    .replace(
-      /\b(?:1[ªa°]?|2[ªa°]?|3[ªa°]?|primeira|segunda|terceira)\s*via\b(?:\s*[-–—:/|]\s*(?:reten[cç][aã]o(?:\s*da\s*farm[aá]cia)?|orienta[cç][aã]o(?:\s*ao\s*paciente)?|farm[aá]cia|paciente|comprador|fornecedor))?/gi,
-      ''
-    )
-    .replace(/\bvia\s*(?:1|2|3|i|ii|iii|da\s*farm[aá]cia|do\s*paciente|farm[aá]cia|paciente)\b/gi, '')
-    .replace(/\b(?:reten[cç][aã]o\s*da\s*farm[aá]cia|orienta[cç][aã]o\s*ao\s*paciente)\b/gi, '')
-    // Remove trailing (1), (2), #1, #2, - 1, - 2
-    .replace(/(?:\s*[-–—#]\s*[12]|\s*\(\s*[12]\s*\))$/g, '')
-    // Clean up leading/trailing separators
-    .replace(/^[\s\-–—:/|]+|[\s\-–—:/|]+$/g, '')
-    .replace(/\s{2,}/g, ' ')
-    .trim();
-
-  return s || (rawLabel || '').trim();
-}
-
-export function isPrescriptionField(field: FormField, template?: FormTemplate | null): boolean {
-  if (field.type === 'prescription') return true;
-  const lower = (field.label || '').toLowerCase();
-  if (lower.includes('prescri')) return true;
-  if (
-    template?.category === 'receita' &&
-    field.type === 'textarea' &&
-    !lower.includes('emitente') &&
-    !lower.includes('endere') &&
-    !lower.includes('comprador') &&
-    !lower.includes('fornecedor')
-  ) {
-    return true;
-  }
-  return false;
-}
-
-export function isRequestedExamsField(field: FormField, template?: FormTemplate | null): boolean {
-  if (field.type === 'checkbox' || field.type === 'date' || field.type === 'prescription') return false;
-  const lower = (field.label || '')
-    .toLowerCase()
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '');
-
-  // Explicit label matches for requested exams
-  if (
-    lower === 'exames' ||
-    lower === 'exame' ||
-    lower.includes('exames solicitados') ||
-    lower.includes('exame solicitado') ||
-    lower.includes('solicitacao de exames') ||
-    lower.includes('relacao de exames') ||
-    lower.includes('lista de exames') ||
-    lower.includes('procedimentos solicitados')
-  ) {
-    return true;
-  }
-
-  const tplNameLower = (template?.name || '')
-    .toLowerCase()
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '');
-  const isExamForm =
-    template?.category === 'exames' ||
-    template?.id === 'pedido_exames' ||
-    tplNameLower.includes('exame') ||
-    tplNameLower.includes('sadts') ||
-    tplNameLower.includes('sadt');
-
-  if (isExamForm) {
-    if (lower.includes('exame') && !lower.includes('data')) {
-      return true;
-    }
-    if (
-      field.type === 'textarea' &&
-      !lower.includes('indica') &&
-      !lower.includes('justificativa') &&
-      !lower.includes('hipotese') &&
-      !lower.includes('diagnostico') &&
-      !lower.includes('motivo') &&
-      !lower.includes('sintoma') &&
-      !lower.includes('observa') &&
-      !lower.includes('historia') &&
-      !lower.includes('resumo') &&
-      !lower.includes('emitente') &&
-      !lower.includes('endere')
-    ) {
-      return true;
-    }
-  }
-
-  return false;
-}
-
-export function isDateField(field: FormField): boolean {
-  if (field.type === 'date') return true;
-  const lower = (field.label || '').toLowerCase();
-  return (
-    lower === 'data' ||
-    lower.includes('data d') ||
-    lower.includes('data solic') ||
-    lower.includes('data emiss') ||
-    lower.includes('nascimento')
-  );
-}
-
-export function isReceitaTemplate(template?: FormTemplate | null): boolean {
-  if (!template) return false;
-  if (template.category === 'receita') return true;
-  const nameLower = (template.name || '').toLowerCase();
-  if (nameLower.includes('receit') || nameLower.includes('prescri')) return true;
-  return (template.fields || []).some(
-    (f) => f.type === 'prescription' || (f.label || '').toLowerCase().includes('prescri')
-  );
-}
-
-/**
- * Identifies whether a template is a "Receita de Controle Especial" (which requires 2 filled copies/vias).
- */
-export function isControleEspecialTemplate(template?: FormTemplate | null): boolean {
-  if (!template) return false;
-  const norm = `${template.id || ''} ${template.name || ''}`
-    .toLowerCase()
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '');
-
-  if (
-    norm.includes('controle') ||
-    norm.includes('especial') ||
-    norm.includes('notifica') ||
-    norm.includes('azul') ||
-    norm.includes('amarela') ||
-    norm.includes('duas vias') ||
-    norm.includes('2 vias') ||
-    norm.includes('antimicrobiano') ||
-    norm.includes('psicotrop') ||
-    norm.includes('retencao')
-  ) {
-    return true;
-  }
-
-  if (norm.includes('simples') || norm.includes('exame')) {
-    return false;
-  }
-
-  // If it's a landscape prescription that already has mirrored fields mapped on both halves (x < 0.48 and x >= 0.48)
-  const firstPage = template.pages?.[0];
-  const isLandscape = firstPage ? firstPage.widthPts > firstPage.heightPts : false;
-  if (isReceitaTemplate(template) && isLandscape) {
-    const hasLeftField = (template.fields || []).some((f) => f.xNorm < 0.48);
-    const hasRightField = (template.fields || []).some((f) => f.xNorm >= 0.48);
-    if (hasLeftField && hasRightField) {
-      return true;
-    }
-  }
-
-  return false;
-}
-
-/**
- * Identifies whether a template is an Exam Request ("Pedido de Exames" / "Solicitação de Exames").
- */
-export function isExamFormTemplate(template?: FormTemplate | null): boolean {
-  if (!template) return false;
-  if (template.category === 'exames' || template.id === 'pedido_exames') return true;
-  const norm = `${template.id || ''} ${template.name || ''}`
-    .toLowerCase()
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '');
-  if (norm.includes('exame') || norm.includes('sadt') || norm.includes('laborat')) {
-    return true;
-  }
-  return (template.fields || []).some((f) => isRequestedExamsField(f, template));
-}
-
-/**
- * Identifies templates that should be printed on half an A4 sheet (like Receita de Controle Especial,
- * but with only the 1st half filled and the 2nd half left with blank information):
- * - Receita Simples
- * - Pedido de Exames
- */
-export function isHalfSheetSingleViaTemplate(template?: FormTemplate | null): boolean {
-  if (!template) return false;
-  if (isControleEspecialTemplate(template)) return false;
-  return isReceitaTemplate(template) || isExamFormTemplate(template);
-}
-
-/**
- * Ensures that any Receita template has a "Data de Solicitação" field so the user
- * always has the date option available on prescriptions.
- */
-export function ensureReceitaDateField(template: FormTemplate): FormTemplate {
-  if (!isReceitaTemplate(template)) return template;
-
-  const hasRequestDate = (template.fields || []).some(
-    (f) => isDateField(f) && !(f.label || '').toLowerCase().includes('nascimento')
-  );
-  if (hasRequestDate) return template;
-
-  const prescFields = (template.fields || []).filter((f) => isPrescriptionField(f, template));
-  const extraDateFields: FormField[] = [];
-
-  if (prescFields.length > 0) {
-    prescFields.forEach((pf, idx) => {
-      const suggestedY = Math.min(0.92, Math.max(0.84, pf.yNorm + pf.hNorm + 0.035));
-      extraDateFields.push({
-        id: idx === 0 ? 'f_data_solicitacao' : `f_data_solicitacao_${idx + 1}`,
-        label: 'Data de Solicitação',
-        type: 'date',
-        page: pf.page || 0,
-        xNorm: Math.min(0.8, pf.xNorm + 0.12),
-        yNorm: suggestedY,
-        wNorm: Math.min(0.24, pf.wNorm * 0.45),
-        hNorm: 0.026,
-        fontSize: 12.06,
-      });
-    });
-  } else {
-    extraDateFields.push({
-      id: 'f_data_solicitacao',
-      label: 'Data de Solicitação',
-      type: 'date',
-      page: 0,
-      xNorm: 0.21,
-      yNorm: 0.915,
-      wNorm: 0.24,
-      hNorm: 0.026,
-      fontSize: 12.06,
-    });
-  }
-
-  return {
-    ...template,
-    fields: [...template.fields, ...extraDateFields],
-  };
-}
-
-/**
- * Computes a canonical key and clean display label for a field so that duplicate boxes
- * across 1ª Via and 2ª Via are unified into a single input in the UI and filled together.
- */
-export function getCanonicalFieldInfo(
-  field: FormField,
-  template?: FormTemplate | null
-): { key: string; label: string } {
-  if (isAihTemplate(template)) {
-    return { key: field.id, label: field.label };
-  }
-  if (isPrescriptionField(field, template)) {
-    return { key: '__prescription__', label: 'Prescrição' };
-  }
-  if (isRequestedExamsField(field, template)) {
-    return { key: '__requested_exams__', label: cleanViaLabel(field.label) || 'Exames Solicitados' };
-  }
-
-  const cleaned = cleanViaLabel(field.label);
-  let norm = cleaned
-    .toLowerCase()
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .replace(/[^a-z0-9\s]/g, ' ')
-    .replace(/\b(do|da|de|dos|das|o|a|no|na)\b/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim();
-
-  // Unify common synonym variations between 1ª via and 2ª via
-  if (norm === 'paciente' || norm === 'nome paciente' || norm === 'paciente nome completo') {
-    norm = 'nome paciente';
-  } else if (norm === 'endereco' || norm === 'endereco paciente') {
-    norm = 'endereco paciente';
-  } else if (
-    norm === 'emitente' ||
-    norm === 'identificacao emitente' ||
-    norm === 'identificacao emitente medico'
-  ) {
-    norm = 'identificacao emitente';
-  } else if (
-    (field.type === 'date' || isDateField(field)) &&
-    (norm === 'data' ||
-      norm === 'data pedido' ||
-      norm === 'data receita' ||
-      norm === 'data emissao' ||
-      norm === 'data solicitacao' ||
-      norm === 'data atendimento')
-  ) {
-    return {
-      key: 'date::data_solicitacao',
-      label: 'Data de Solicitação',
-    };
-  }
-
-  return {
-    key: `${field.type}::${norm || field.id}`,
-    label: cleaned,
-  };
-}
-
-/**
- * Groups fields that belong to 1ª Via / 2ª Via of the same logical field into a single group.
- */
-export function groupMirroredFields(
-  fields: FormField[],
-  template?: FormTemplate | null
-): CanonicalFieldGroup[] {
-  const groups: CanonicalFieldGroup[] = [];
-  const map = new Map<string, CanonicalFieldGroup>();
-
-  for (const field of fields) {
-    const { key, label } = getCanonicalFieldInfo(field, template);
-    const existing = map.get(key);
-    if (existing) {
-      existing.fields.push(field);
-    } else {
-      const group: CanonicalFieldGroup = {
-        key,
-        label,
-        primaryField: field,
-        fields: [field],
-      };
-      map.set(key, group);
-      groups.push(group);
-    }
-  }
-
-  return groups;
-}
+export * from '@/lib/formFieldHelpers';
 
 const BASE64_BYTES_CACHE = new Map<string, Uint8Array>();
 
@@ -377,34 +54,6 @@ export function bytesToBase64(bytes: Uint8Array): string {
   return btoa(binary);
 }
 
-export function formatDateBr(isoOrBrDate: string): string {
-  if (!isoOrBrDate) return '';
-  const parts = isoOrBrDate.split('-');
-  if (parts.length === 3 && parts[0].length === 4) {
-    const [y, m, d] = parts;
-    return `${d}/${m}/${y}`;
-  }
-  return isoOrBrDate;
-}
-
-/** Sanitizes text for WinAnsi (StandardFonts.Helvetica) so pdf-lib and jsPDF never crash or garble unsupported glyphs. */
-export function sanitizeWinAnsi(str: string): string {
-  return String(str || '')
-    .replace(/\t/g, '  ')
-    .replace(/[\u2018\u2019]/g, "'")
-    .replace(/[\u201C\u201D]/g, '"')
-    .replace(/[\u2013\u2014]/g, '-')
-    .replace(/\u2022/g, '-')
-    .replace(/\u2026/g, '...')
-    .replace(/≥/g, '>=')
-    .replace(/≤/g, '<=')
-    .replace(/→/g, '->')
-    .replace(/←/g, '<-')
-    .replace(/≠/g, '!=')
-    // Remove characters outside Latin-1 / WinAnsi safe range
-    .replace(/[^\x0A\x0D\x20-\x7E\xA0-\xFF]/g, '');
-}
-
 export const A4_PORTRAIT_W = 595.28;
 export const A4_PORTRAIT_H = 841.89;
 export const A4_LANDSCAPE_W = 841.89;
@@ -422,38 +71,15 @@ function normalizeA4PageBox(page: PDFPage) {
   }
 }
 
-/** Formats structured MedicationItem[] into the standardized Brazilian prescription text block. */
-export function formatMedicationsToText(medications: MedicationItem[]): string {
-  const valid = medications.filter((m) => m.item.trim() || m.posologia.trim());
-  if (valid.length === 0) return '';
-
-  let text = '';
-  const vias = Array.from(new Set<string>(valid.map((m) => (m.via || 'Oral').trim())));
-  let globalIdx = 1;
-
-  vias.forEach((via) => {
-    text += `USO ${via.toUpperCase()}\n\n`;
-    valid
-      .filter((m) => (m.via || 'Oral').trim() === via)
-      .forEach((med) => {
-        const itemTitle = med.item.trim() || 'Medicamento';
-        const qtd = (med.quantidade || '').trim();
-        let line = `${globalIdx}) ${itemTitle} `;
-        if (qtd) {
-          let dashes = 72 - line.length - qtd.length;
-          if (dashes < 5) dashes = 5;
-          line += '-'.repeat(dashes) + ' ' + qtd;
-        }
-        text += line + '\n';
-        if (med.posologia.trim()) {
-          text += `   ${med.posologia.trim()}\n`;
-        }
-        text += '\n';
-        globalIdx++;
-      });
-  });
-
-  return text.trim();
+function drawCenterCutLine(targetPage: PDFPage, x: number, pageHeight: number) {
+  for (let y = 14; y < pageHeight - 14; y += 8) {
+    targetPage.drawLine({
+      start: { x, y },
+      end: { x, y: Math.min(y + 4, pageHeight - 14) },
+      thickness: 0.6,
+      color: rgb(0.7, 0.73, 0.77),
+    });
+  }
 }
 
 /**
@@ -578,95 +204,6 @@ function wrapText(text: string, font: PDFFont, size: number, maxWidth: number): 
   return lines;
 }
 
-export type VerticalAlignMode = 'bottom' | 'middle' | 'top';
-export type HalfSheetLayoutMode = 'half_blank_form' | 'half_empty_white' | 'full_original';
-
-export interface GeneratePdfOptions {
-  fieldFontSizes?: Record<string, number>;
-  fieldAlignments?: Record<string, VerticalAlignMode>;
-  globalFontSize?: number;
-  halfSheetMode?: HalfSheetLayoutMode;
-}
-
-export interface BasePageLayout {
-  pageIndex: number;
-  sourcePageIndex: number;
-  pageW: number;
-  pageH: number;
-  transformPortraitToHalf?: {
-    offsetX: number;
-    offsetYFromTop: number;
-    drawW: number;
-    drawH: number;
-    srcW: number;
-    srcH: number;
-    scale: number;
-  };
-  clipLeftHalfLandscape?: {
-    srcW: number;
-    srcH: number;
-    outHalfW: number;
-    outW: number;
-    outH: number;
-  };
-}
-
-export function resolveMirroredFormData(
-  rawTemplate: FormTemplate,
-  values: Record<string, string>,
-  opts?: GeneratePdfOptions
-) {
-  const template = normalizeAihTemplate(ensureReceitaDateField(rawTemplate));
-  const halfSheetMode: HalfSheetLayoutMode = opts?.halfSheetMode || 'half_blank_form';
-  const useHalfSheet =
-    isHalfSheetSingleViaTemplate(template) && halfSheetMode !== 'full_original';
-
-  const mirroredValues: Record<string, string> = { ...values };
-  const mirroredFontSizes: Record<string, number> = { ...(opts?.fieldFontSizes || {}) };
-  const mirroredAlignments: Record<string, VerticalAlignMode> = { ...(opts?.fieldAlignments || {}) };
-  const groups = groupMirroredFields(template.fields, template);
-
-  for (const group of groups) {
-    if (group.fields.length <= 1) continue;
-    const populatedField = group.fields.find(
-      (f) => mirroredValues[f.id] !== undefined && mirroredValues[f.id] !== ''
-    );
-    if (populatedField) {
-      const val = mirroredValues[populatedField.id];
-      for (const f of group.fields) {
-        if (!mirroredValues[f.id]) {
-          mirroredValues[f.id] = val;
-        }
-      }
-    }
-    const primarySize = mirroredFontSizes[group.primaryField.id];
-    if (primarySize !== undefined) {
-      for (const f of group.fields) {
-        if (mirroredFontSizes[f.id] === undefined) {
-          mirroredFontSizes[f.id] = primarySize;
-        }
-      }
-    }
-    const primaryAlign = mirroredAlignments[group.primaryField.id];
-    if (primaryAlign !== undefined) {
-      for (const f of group.fields) {
-        if (mirroredAlignments[f.id] === undefined) {
-          mirroredAlignments[f.id] = primaryAlign;
-        }
-      }
-    }
-  }
-
-  return {
-    template,
-    halfSheetMode,
-    useHalfSheet,
-    mirroredValues,
-    mirroredFontSizes,
-    mirroredAlignments,
-  };
-}
-
 const BASE_TEMPLATE_CACHE = new Map<
   string,
   { bytes: Uint8Array; cacheKey: string; pageLayouts: BasePageLayout[] }
@@ -724,17 +261,6 @@ export async function generateBaseTemplatePdf(
   const outDoc = await PDFDocument.create();
   const blankPages = blankSourceDoc.getPages();
   const pageLayouts: BasePageLayout[] = [];
-
-  const drawCenterCutLine = (targetPage: PDFPage, x: number, pageHeight: number) => {
-    for (let y = 14; y < pageHeight - 14; y += 8) {
-      targetPage.drawLine({
-        start: { x, y },
-        end: { x, y: Math.min(y + 4, pageHeight - 14) },
-        thickness: 0.6,
-        color: rgb(0.7, 0.73, 0.77),
-      });
-    }
-  };
 
   for (let i = 0; i < blankPages.length; i++) {
     const blankPage = blankPages[i];
@@ -844,52 +370,19 @@ export async function generateFilledPdf(
   values: Record<string, string>,
   optionsOrFontSize?: number | GeneratePdfOptions
 ): Promise<Uint8Array> {
-  const template = normalizeAihTemplate(ensureReceitaDateField(rawTemplate));
   const opts: GeneratePdfOptions =
     typeof optionsOrFontSize === 'number'
       ? { globalFontSize: optionsOrFontSize }
       : optionsOrFontSize || {};
 
-  const halfSheetMode: HalfSheetLayoutMode = opts.halfSheetMode || 'half_blank_form';
-  const useHalfSheet =
-    isHalfSheetSingleViaTemplate(template) && halfSheetMode !== 'full_original';
-
-  // Mirror values & font sizes across multi-via grouped fields so filling 1 box fills all vias
-  const mirroredValues: Record<string, string> = { ...values };
-  const mirroredFontSizes: Record<string, number> = { ...(opts.fieldFontSizes || {}) };
-  const mirroredAlignments: Record<string, VerticalAlignMode> = { ...(opts.fieldAlignments || {}) };
-  const groups = groupMirroredFields(template.fields, template);
-
-  for (const group of groups) {
-    if (group.fields.length <= 1) continue;
-    const populatedField = group.fields.find(
-      (f) => mirroredValues[f.id] !== undefined && mirroredValues[f.id] !== ''
-    );
-    if (populatedField) {
-      const val = mirroredValues[populatedField.id];
-      for (const f of group.fields) {
-        if (!mirroredValues[f.id]) {
-          mirroredValues[f.id] = val;
-        }
-      }
-    }
-    const primarySize = mirroredFontSizes[group.primaryField.id];
-    if (primarySize !== undefined) {
-      for (const f of group.fields) {
-        if (mirroredFontSizes[f.id] === undefined) {
-          mirroredFontSizes[f.id] = primarySize;
-        }
-      }
-    }
-    const primaryAlign = mirroredAlignments[group.primaryField.id];
-    if (primaryAlign !== undefined) {
-      for (const f of group.fields) {
-        if (mirroredAlignments[f.id] === undefined) {
-          mirroredAlignments[f.id] = primaryAlign;
-        }
-      }
-    }
-  }
+  const {
+    template,
+    halfSheetMode,
+    useHalfSheet,
+    mirroredValues,
+    mirroredFontSizes,
+    mirroredAlignments,
+  } = resolveMirroredFormData(rawTemplate, values, opts);
 
   const origPdfBytes = base64ToBytes(template.pdfBase64);
   const pdfDoc = await PDFDocument.load(origPdfBytes);
@@ -916,7 +409,10 @@ export async function generateFilledPdf(
     const boxYTop = field.yNorm * height;
     const boxW = field.wNorm * width;
     const boxH = field.hNorm * height;
-    const fontSize = Number(mirroredFontSizes[field.id] ?? field.fontSize ?? opts.globalFontSize ?? 10);
+    const fontSize = Number(
+      mirroredFontSizes[field.id] ??
+        getDefaultFieldFontSize(field, opts.globalFontSize ?? 10)
+    );
 
     if (field.type === 'checkbox') {
       if (CHECKED_VALUES.has(String(raw).toLowerCase().trim())) {
@@ -935,8 +431,7 @@ export async function generateFilledPdf(
 
     const value = field.type === 'date' ? formatDateBr(raw) : raw;
     const alignMode: VerticalAlignMode =
-      mirroredAlignments[field.id] ||
-      (field.slashDateSlots || field.combCells || field.combCellX ? 'middle' : 'bottom');
+      mirroredAlignments[field.id] || getDefaultFieldAlignment(field);
 
     const computeSingleLineY = (sizePt: number): number => {
       if (alignMode === 'top') {
@@ -951,16 +446,7 @@ export async function generateFilledPdf(
     // 1. Slash-separated date fields (e.g. SUS AIH "__/__/____" with pre-printed slashes)
     if (field.slashDateSlots && field.slashDateSlots.length === 6) {
       const cleanVal = sanitizeWinAnsi(String(value)).trim();
-      let parts: [string, string, string] | null = null;
-      const slashMatch = cleanVal.match(/^(\d{1,2})[/\-.\s]+(\d{1,2})[/\-.\s]+(\d{2,4})$/);
-      if (slashMatch) {
-        parts = [slashMatch[1].padStart(2, '0'), slashMatch[2].padStart(2, '0'), slashMatch[3]];
-      } else {
-        const digitsOnly = cleanVal.replace(/\D/g, '');
-        if (digitsOnly.length >= 6) {
-          parts = [digitsOnly.slice(0, 2), digitsOnly.slice(2, 4), digitsOnly.slice(4, 8)];
-        }
-      }
+      const parts = parseSlashDateParts(cleanVal);
 
       if (parts) {
         const [dL, dR, mL, mR, yL, yR] = field.slashDateSlots;
@@ -990,31 +476,26 @@ export async function generateFilledPdf(
     }
 
     // 2. Comb-cell / divided-box fields (CNES, CNS, Telefone, UF, CEP, SIGTAP, CPF, CNPJ)
-    if ((field.combCellX && field.combCellX.length >= 2) || (field.combCells && field.combCells > 0)) {
-      const cellBoundsPts: number[] =
-        field.combCellX && field.combCellX.length >= 2
-          ? field.combCellX.map((xn) => xn * width)
-          : Array.from(
-              { length: (field.combCells || 1) + 1 },
-              (_, idx) => boxX + (boxW * idx) / (field.combCells || 1)
-            );
-      const cellCount = cellBoundsPts.length - 1;
+    const combBoundsNorm = getCombCellBoundsNorm(field);
+    if (combBoundsNorm && combBoundsNorm.length >= 2) {
+      const cellCount = combBoundsNorm.length - 1;
       const digitsOnly = field.combDigitsOnly !== false;
       const cleanedComb = digitsOnly
         ? sanitizeWinAnsi(String(value)).replace(/[^0-9]/g, '')
         : sanitizeWinAnsi(String(value)).replace(/\s+/g, '').toUpperCase();
 
       if (cleanedComb.length > 0 && cellCount > 0) {
-        const minCellW = Math.min(
-          ...Array.from({ length: cellCount }, (_, i) => Math.max(4, cellBoundsPts[i + 1] - cellBoundsPts[i]))
+        const minCellW = combBoundsNorm.slice(0, cellCount).reduce(
+          (minW, startX, i) => Math.min(minW, Math.max(4, (combBoundsNorm[i + 1] - startX) * width)),
+          Infinity
         );
         const effSize = Math.min(fontSize, Math.max(6.5, minCellW * 1.1), Math.max(6.5, boxH * 0.85));
         const yPos = computeSingleLineY(effSize);
         const chars = cleanedComb.slice(0, cellCount).split('');
 
         chars.forEach((ch, idx) => {
-          const cL = cellBoundsPts[idx];
-          const cW = cellBoundsPts[idx + 1] - cL;
+          const cL = combBoundsNorm[idx] * width;
+          const cW = (combBoundsNorm[idx + 1] - combBoundsNorm[idx]) * width;
           const chW = font.widthOfTextAtSize(ch, effSize);
           page.drawText(ch, {
             x: cL + (cW - chW) / 2,
@@ -1029,43 +510,12 @@ export async function generateFilledPdf(
     }
 
     if (isRequestedExamsField(field, template)) {
-      const rawItems = String(value)
-        .split(/\r?\n/)
-        .map((line) =>
-          line
-            .replace(/^\s*(?:\d+\s*[.)\-–—:]\s*|[-•*]\s*)/, '')
-            .trim()
-        )
-        .filter(Boolean);
-
+      const rawItems = parseRequestedExamItems(value);
       if (rawItems.length === 0) continue;
 
-      // Ensure the 2-column area stays strictly inside the form border while having proper width/height
-      const isLandscapePage = width > height;
-      const safeRightX = isLandscapePage
-        ? field.xNorm < 0.48
-          ? width * 0.476
-          : width * 0.976
-        : width * 0.94;
-      const maxAvailableW = Math.max(40, safeRightX - boxX);
-      const effectiveBoxW =
-        boxW < maxAvailableW * 0.65
-          ? maxAvailableW
-          : Math.min(boxW, maxAvailableW);
-
-      const fieldsBelow = template.fields.filter(
-        (other) =>
-          other.page === field.page &&
-          other.id !== field.id &&
-          other.yNorm > field.yNorm + 0.02 &&
-          Math.abs(other.xNorm - field.xNorm) < 0.38
-      );
-      const nearestBelowYNorm =
-        fieldsBelow.length > 0
-          ? Math.min(...fieldsBelow.map((o) => o.yNorm))
-          : 0.87;
-      const safeBottomY = Math.max(boxYTop + boxH, (nearestBelowYNorm - 0.015) * height);
-      const effectiveBoxH = Math.max(boxH, safeBottomY - boxYTop);
+      const { effectiveWNorm, effectiveHNorm } = computeRequestedExamArea(field, template, width, height);
+      const effectiveBoxW = effectiveWNorm * width;
+      const effectiveBoxH = effectiveHNorm * height;
 
       const leftPad = 4;
       const colGap = 12;
@@ -1185,17 +635,6 @@ export async function generateFilledPdf(
   if (!useHalfSheet) {
     return filledPdfBytes;
   }
-
-  const drawCenterCutLine = (targetPage: PDFPage, x: number, pageHeight: number) => {
-    for (let y = 14; y < pageHeight - 14; y += 8) {
-      targetPage.drawLine({
-        start: { x, y },
-        end: { x, y: Math.min(y + 4, pageHeight - 14) },
-        thickness: 0.6,
-        color: rgb(0.7, 0.73, 0.77),
-      });
-    }
-  };
 
   // Transform Receita Simples & Pedido de Exames into the A4 Landscape 2-Half layout
   // (like Receita de Controle Especial, with 1st half filled and 2nd half with blank information)

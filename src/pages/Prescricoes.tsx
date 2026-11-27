@@ -32,7 +32,7 @@ import { useEnfermariaPatients } from '@/hooks/useEnfermariaPatients';
 import { useFormTemplates } from '@/hooks/useFormTemplates';
 import { usePatientTabs } from '@/contexts/PatientTabsContext';
 import { useToast } from '@/hooks/useToast';
-import { formatMedicationsToText } from '@/lib/generateFilledPdf';
+import { formatMedicationsToText } from '@/lib/formFieldHelpers';
 import {
   ALL_PRESCRIPTION_PROTOCOLS,
   SPECIALTY_LIST,

@@ -10,7 +10,7 @@ import { useAiGenerate, AiGenerateType } from '@/hooks/useAiGenerate';
 import { useToast } from '@/hooks/useToast';
 import { useLocalStorage } from '@/hooks/useLocalStorage';
 import { prepareFilesSequentially } from '@/lib/fileToBase64';
-import { sanitizeWinAnsi } from '@/lib/generateFilledPdf';
+import { sanitizeWinAnsi } from '@/lib/formFieldHelpers';
 import { copyToClipboard as safeCopyToClipboard } from '@/lib/utils';
 import { GoogleDocsConnector, LinkedGoogleDoc } from '@/components/GoogleDocsConnector';
 import type { GoogleDocExtracted } from '@/lib/googleDocs';

@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
 import { Button, Input } from '@/components/ui';
 import {
   FileText,
@@ -29,10 +29,16 @@ import { useAiGenerate } from '@/hooks/useAiGenerate';
 import { useToast } from '@/hooks/useToast';
 import { GoogleDocsConnector } from '@/components/GoogleDocsConnector';
 import Formularios from '@/pages/Formularios';
-import TranscritorExames from '@/pages/TranscritorExames';
-import Prescricoes from '@/pages/Prescricoes';
-import Calculadoras from '@/pages/Calculadoras';
 import type { GoogleDocExtracted } from '@/lib/googleDocs';
+import { lookupCep } from '@/lib/susData';
+
+const preloadTranscritor = () => import('@/pages/TranscritorExames');
+const preloadPrescricoes = () => import('@/pages/Prescricoes');
+const preloadCalculadoras = () => import('@/pages/Calculadoras');
+
+const TranscritorExames = lazy(preloadTranscritor);
+const Prescricoes = lazy(preloadPrescricoes);
+const Calculadoras = lazy(preloadCalculadoras);
 
 type LeftMode = 'anamnese' | 'exames' | 'prescricoes' | 'calculadoras';
 type ExpandSide = 'none' | 'left' | 'right';
@@ -232,21 +238,18 @@ export default function EstudioClinico() {
     if (digits.length !== 8) return;
     setIsFetchingCep(true);
     try {
-      const resp = await fetch(`https://viacep.com.br/ws/${digits}/json/`);
-      const data = await resp.json();
-      if (!data.erro) {
+      const info = await lookupCep(digits);
+      if (info) {
         updateActivePatient({
-          endereco: [data.logradouro, data.bairro].filter(Boolean).join(', ').toUpperCase() || activeTab.endereco,
-          municipio: (data.localidade || '').toUpperCase() || activeTab.municipio,
-          ibge: data.ibge || activeTab.ibge,
-          uf: (data.uf || '').toUpperCase() || activeTab.uf,
+          endereco: [info.logradouro, info.bairro].filter(Boolean).join(', ').toUpperCase() || activeTab.endereco,
+          municipio: (info.localidade || '').toUpperCase() || activeTab.municipio,
+          ibge: info.ibge || activeTab.ibge,
+          uf: (info.uf || '').toUpperCase() || activeTab.uf,
         });
-        toast(`CEP localizado: ${data.localidade}/${data.uf}`, 'success');
+        toast(`CEP localizado: ${info.localidade}/${info.uf}`, 'success');
       } else {
         toast('CEP não encontrado.', 'info');
       }
-    } catch {
-      toast('Erro ao consultar CEP.', 'error');
     } finally {
       setIsFetchingCep(false);
     }
@@ -591,6 +594,9 @@ export default function EstudioClinico() {
             <button
               type="button"
               onClick={() => setLeftMode('exames')}
+              onMouseEnter={() => {
+                void preloadTranscritor();
+              }}
               className={cn(
                 'pb-2 text-xs font-semibold transition-colors flex items-center gap-1.5 border-b-2 -mb-[1px] whitespace-nowrap shrink-0',
                 leftMode === 'exames'
@@ -609,6 +615,9 @@ export default function EstudioClinico() {
             <button
               type="button"
               onClick={() => setLeftMode('prescricoes')}
+              onMouseEnter={() => {
+                void preloadPrescricoes();
+              }}
               className={cn(
                 'pb-2 text-xs font-semibold transition-colors flex items-center gap-1.5 border-b-2 -mb-[1px] whitespace-nowrap shrink-0',
                 leftMode === 'prescricoes'
@@ -622,6 +631,9 @@ export default function EstudioClinico() {
             <button
               type="button"
               onClick={() => setLeftMode('calculadoras')}
+              onMouseEnter={() => {
+                void preloadCalculadoras();
+              }}
               className={cn(
                 'pb-2 text-xs font-semibold transition-colors flex items-center gap-1.5 border-b-2 -mb-[1px] whitespace-nowrap shrink-0',
                 leftMode === 'calculadoras'
@@ -831,18 +843,29 @@ export default function EstudioClinico() {
                 </div>
               </div>
             </div>
-          ) : leftMode === 'exames' ? (
-            <TranscritorExames
-              embedded
-              onInsertedToAnamnese={() => setLeftMode('anamnese')}
-            />
-          ) : leftMode === 'prescricoes' ? (
-            <Prescricoes
-              embedded
-              onSentToFormularios={() => setMobilePane('right')}
-            />
           ) : (
-            <Calculadoras embedded />
+            <Suspense
+              fallback={
+                <div className="rounded-xl border border-[#E6E3DC] bg-white py-12 flex items-center justify-center text-slate-400 gap-2 text-xs">
+                  <Loader2 className="w-4 h-4 animate-spin text-teal-700" />
+                  <span>Carregando módulo...</span>
+                </div>
+              }
+            >
+              {leftMode === 'exames' ? (
+                <TranscritorExames
+                  embedded
+                  onInsertedToAnamnese={() => setLeftMode('anamnese')}
+                />
+              ) : leftMode === 'prescricoes' ? (
+                <Prescricoes
+                  embedded
+                  onSentToFormularios={() => setMobilePane('right')}
+                />
+              ) : (
+                <Calculadoras embedded />
+              )}
+            </Suspense>
           )}
         </section>
 

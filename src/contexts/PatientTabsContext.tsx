@@ -1,16 +1,19 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import { useLocalStorage } from '@/hooks/useLocalStorage';
 import type { FormField, FormTemplate, MedicationItem } from '@/types/formTemplate';
-import type { VerticalAlignMode } from '@/lib/generateFilledPdf';
 import {
   isControleEspecialTemplate,
   isExamFormTemplate,
   isPrescriptionField,
   isReceitaTemplate,
-  isDateField,
+  isRequestDateField,
   formatMedicationsToText,
-} from '@/lib/generateFilledPdf';
+  todayBr,
+  type VerticalAlignMode,
+} from '@/lib/formFieldHelpers';
 import { isAihTemplate } from '@/lib/aihFieldsLayout';
+
+export { todayBr };
 
 export interface PatientFormDraft {
   id: string;
@@ -51,14 +54,6 @@ export interface PatientTab {
   docs: PatientFormDraft[];
   activeDocId: string;
   createdAt: string;
-}
-
-export function todayBr(): string {
-  const now = new Date();
-  const dd = String(now.getDate()).padStart(2, '0');
-  const mm = String(now.getMonth() + 1).padStart(2, '0');
-  const yyyy = now.getFullYear();
-  return `${dd}/${mm}/${yyyy}`;
 }
 
 export function resolveSemanticFormTemplate(
@@ -473,14 +468,7 @@ export function PatientTabsProvider({ children }: { children: React.ReactNode })
       if (resolvedTpl) {
         resolvedTpl.fields.forEach((f) => {
           const lower = (f.label || '').toLowerCase();
-          const isReqDate =
-            isDateField(f) &&
-            !lower.includes('nascimento') &&
-            !lower.includes('fornecedor') &&
-            !lower.includes('comprador') &&
-            !lower.includes('dispensa') &&
-            !lower.includes('entrega');
-          if ((options.fromGuide || (options.medications && options.medications.length > 0)) && isReqDate) {
+          if ((options.fromGuide || (options.medications && options.medications.length > 0)) && isRequestDateField(f)) {
             nextValues[f.id] = nextValues[f.id] || todayBr();
           }
           if (options.cid && /\bcid(?:\s*-?\s*10)?\b/.test(lower) && !lower.includes('cidade')) {

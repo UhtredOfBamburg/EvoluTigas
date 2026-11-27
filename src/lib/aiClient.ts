@@ -1,4 +1,3 @@
-import { GoogleGenAI } from '@google/genai';
 import { doc, setDoc } from 'firebase/firestore';
 import { db } from './firebase';
 import {
@@ -159,6 +158,7 @@ export async function generateWithGeminiClient(
   isJsonResponse: boolean,
   preferredModel?: string
 ): Promise<string> {
+  const { GoogleGenAI } = await import('@google/genai');
   const aiClient = new GoogleGenAI({ apiKey: apiKey.trim() });
   const candidates = resolveGeminiCandidateModels(preferredModel, getCachedDynamicModelIds());
 

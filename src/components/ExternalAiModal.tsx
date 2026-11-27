@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import {
   useUser,
+  getProviderLabel,
   AiChatProvider,
   AiConnectionsState,
   DEFAULT_AI_CONNECTIONS,
@@ -40,14 +41,7 @@ function getDefaultShareUrl(): string {
   return '';
 }
 
-export function getProviderLabel(provider: AiChatProvider): string {
-  switch (provider) {
-    case 'gemini':
-      return 'Google Gemini';
-    default:
-      return 'IA Integrada (Grátis)';
-  }
-}
+export { getProviderLabel };
 
 export function GlobalModals() {
   const {

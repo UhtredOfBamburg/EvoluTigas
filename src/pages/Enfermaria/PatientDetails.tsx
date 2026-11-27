@@ -26,7 +26,7 @@ import { useToast } from '@/hooks/useToast';
 import { useLocalStorage, readScopedLocalStorage, writeScopedLocalStorage } from '@/hooks/useLocalStorage';
 import { useEnfermariaPatients, calculateDaysInterned } from '@/hooks/useEnfermariaPatients';
 import { copyToClipboard } from '@/lib/utils';
-import { sanitizeWinAnsi } from '@/lib/generateFilledPdf';
+import { sanitizeWinAnsi } from '@/lib/formFieldHelpers';
 import { GoogleDocsConnector } from '@/components/GoogleDocsConnector';
 import type { GoogleDocExtracted } from '@/lib/googleDocs';
 import {

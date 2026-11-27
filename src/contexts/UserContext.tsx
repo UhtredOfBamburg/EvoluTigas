@@ -10,6 +10,15 @@ import { DEFAULT_GEMINI_MODEL, normalizeGeminiModelId } from '../../server/aiSha
 
 export type AiChatProvider = 'builtin' | 'gemini';
 
+export function getProviderLabel(provider: AiChatProvider): string {
+  switch (provider) {
+    case 'gemini':
+      return 'Google Gemini';
+    default:
+      return 'IA Integrada (Grátis)';
+  }
+}
+
 export interface AiConnectionsState {
   activeProvider: AiChatProvider;
   builtinModel?: string;

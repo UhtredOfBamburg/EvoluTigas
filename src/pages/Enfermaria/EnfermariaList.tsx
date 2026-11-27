@@ -21,7 +21,7 @@ import { useEnfermariaPatients, calculateDaysInterned } from '@/hooks/useEnferma
 import { useToast } from '@/hooks/useToast';
 import { readScopedLocalStorage } from '@/hooks/useLocalStorage';
 import { copyToClipboard } from '@/lib/utils';
-import { sanitizeWinAnsi } from '@/lib/generateFilledPdf';
+import { sanitizeWinAnsi } from '@/lib/formFieldHelpers';
 import { jsPDF } from 'jspdf';
 
 export default function Enfermaria() {

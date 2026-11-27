@@ -19,7 +19,7 @@ import {
 } from 'lucide-react';
 import { fileToBase64, dataUrlToBase64 } from '@/lib/fileToBase64';
 import { renderAllPages, RenderedPage } from '@/lib/pdfRender';
-import { cleanViaLabel, getCanonicalFieldInfo, ensureReceitaDateField } from '@/lib/generateFilledPdf';
+import { cleanViaLabel, getCanonicalFieldInfo, ensureReceitaDateField } from '@/lib/formFieldHelpers';
 import { useAiGenerate } from '@/hooks/useAiGenerate';
 import { useToast } from '@/hooks/useToast';
 import { useFormTemplates } from '@/hooks/useFormTemplates';

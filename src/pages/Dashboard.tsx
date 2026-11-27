@@ -21,8 +21,7 @@ import { useNavigate } from 'react-router-dom';
 import { useEnfermariaPatients, calculateDaysInterned } from '@/hooks/useEnfermariaPatients';
 import { useFormTemplates } from '@/hooks/useFormTemplates';
 import { useLocalStorage } from '@/hooks/useLocalStorage';
-import { useUser } from '@/contexts/UserContext';
-import { getProviderLabel } from '@/components/ExternalAiModal';
+import { useUser, getProviderLabel } from '@/contexts/UserContext';
 
 export default function Dashboard() {
   const navigate = useNavigate();

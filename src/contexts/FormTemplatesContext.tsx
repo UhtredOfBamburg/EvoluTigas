@@ -270,7 +270,6 @@ export function FormTemplatesProvider({ children }: { children: React.ReactNode 
         });
 
         const localFallbackList = loadLocalTemplates(uid);
-        const localCommFallbackList = loadLocalCommunityTemplates();
 
         const reassembleTemplate = (item: FormTemplate & { pdfChunkCount?: number }): FormTemplate => {
           let fullBase64 = item.pdfBase64 || '';
@@ -292,7 +291,7 @@ export function FormTemplatesProvider({ children }: { children: React.ReactNode 
             } else {
               const localFallback =
                 localFallbackList.find((t) => t.id === item.id) ||
-                localCommFallbackList.find((t) => t.id === item.id);
+                loadLocalCommunityTemplates().find((t) => t.id === item.id);
               if (localFallback?.pdfBase64) {
                 fullBase64 = localFallback.pdfBase64;
               }
