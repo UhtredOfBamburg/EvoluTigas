@@ -1,7 +1,7 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import type { FormTemplate, SavedFormPreset } from '@/types/formTemplate';
 import { db, stripUndefined, isFirestoreQuotaError } from '@/lib/firebase';
-import { collection, doc, setDoc, deleteDoc, onSnapshot, query, where, documentId } from 'firebase/firestore';
+import { collection, doc, getDoc, getDocs, setDoc, deleteDoc, query, where } from 'firebase/firestore';
 import { getActiveUserIdFromStorage } from '@/contexts/UserContext';
 import { writeScopedLocalStorage } from '@/hooks/useLocalStorage';
 
@@ -129,7 +129,8 @@ function splitIntoChunks(str: string, chunkSize: number): string[] {
 
 async function persistTemplateToFirestore(template: FormTemplate): Promise<void> {
   const clean = stripUndefined(template);
-  const fullBase64 = clean.pdfBase64 || '';
+  const usesSharedPdf = Boolean(clean.sharedPdfSourceId);
+  const fullBase64 = usesSharedPdf ? '' : clean.pdfBase64 || '';
   const chunks = splitIntoChunks(fullBase64, PDF_CHUNK_SIZE);
 
   const mainPayload = {
@@ -153,6 +154,80 @@ async function persistTemplateToFirestore(template: FormTemplate): Promise<void>
       );
     }
     await Promise.all(chunkWrites);
+  }
+}
+
+function assembleTemplatePdf(
+  item: FormTemplate,
+  chunkMap: Map<string, Record<number, string>>,
+  fallbackBase64 = ''
+): FormTemplate {
+  let fullBase64 = item.pdfBase64 || '';
+  const chunkCount = item.pdfChunkCount || 1;
+  if (chunkCount > 1 && !item.sharedPdfSourceId) {
+    const extraChunks = chunkMap.get(item.id) || {};
+    const parts = [fullBase64];
+    let allChunksReady = true;
+    for (let idx = 1; idx < chunkCount; idx++) {
+      if (typeof extraChunks[idx] === 'string') {
+        parts.push(extraChunks[idx]);
+      } else {
+        allChunksReady = false;
+        break;
+      }
+    }
+    if (allChunksReady) {
+      fullBase64 = parts.join('');
+    } else if (fallbackBase64) {
+      fullBase64 = fallbackBase64;
+    }
+  }
+  return {
+    ...item,
+    pdfBase64: fullBase64,
+  };
+}
+
+async function fetchMissingTemplateChunks(
+  items: FormTemplate[],
+  chunkMap: Map<string, Record<number, string>>,
+  localLists: FormTemplate[][] = []
+): Promise<void> {
+  const chunkRequests: Array<Promise<void>> = [];
+
+  for (const item of items) {
+    const chunkCount = item.pdfChunkCount || 1;
+    if (chunkCount <= 1 || item.sharedPdfSourceId) continue;
+
+    // Only treat local copy as already hydrated if it holds > 1 chunk's worth of PDF bytes
+    const existingLocal = localLists
+      .flat()
+      .find((t) => t.id === item.id && (t.pdfBase64?.length || 0) > PDF_CHUNK_SIZE);
+    if (existingLocal && !chunkMap.has(item.id)) {
+      continue;
+    }
+
+    const existingChunks = chunkMap.get(item.id) || {};
+    for (let idx = 1; idx < chunkCount; idx++) {
+      if (typeof existingChunks[idx] === 'string') continue;
+      chunkRequests.push(
+        getDoc(doc(db, COLLECTION_NAME, `pdf_chunk__${item.id}__${idx}`))
+          .then((snap) => {
+            if (!snap.exists()) return;
+            const cData = snap.data() as { data?: string } | undefined;
+            if (typeof cData?.data === 'string') {
+              const bucket = chunkMap.get(item.id) || {};
+              bucket[idx] = cData.data;
+              chunkMap.set(item.id, bucket);
+            }
+          })
+          .catch(() => {})
+      );
+    }
+  }
+
+  if (chunkRequests.length > 0) {
+    await Promise.all(chunkRequests);
   }
 }
 
@@ -180,6 +255,7 @@ export interface FormTemplatesContextValue {
   savePreset: (preset: SavedFormPreset) => void;
   deletePreset: (id: string) => void;
   getPresetsForForm: (formId: string) => SavedFormPreset[];
+  refreshTemplates: (force?: boolean) => Promise<void>;
   firestoreQuotaError: boolean;
 }
 
@@ -199,6 +275,8 @@ export function FormTemplatesProvider({ children }: { children: React.ReactNode 
   const promotedOfficialIdsRef = useRef<Set<string>>(new Set());
   const lastSavedTplFpRef = useRef<string>(getTemplatesFingerprint(templates));
   const lastSavedCommFpRef = useRef<string>(getTemplatesFingerprint(communityTemplates));
+  const lastCloudFetchTsRef = useRef<number>(0);
+  const lastFetchedUidRef = useRef<string | null>(null);
 
   useEffect(() => {
     const handleUserChanged = () => {
@@ -226,30 +304,44 @@ export function FormTemplatesProvider({ children }: { children: React.ReactNode 
     };
   }, []);
 
-  useEffect(() => {
-    const uid = activeUserId;
+  const loadTemplatesFromCloud = useCallback(async (uid: string, force = false) => {
     if (!uid) {
       setTemplates([]);
       setPresets([]);
       return;
     }
 
+    const now = Date.now();
+    if (!force && lastFetchedUidRef.current === uid && now - lastCloudFetchTsRef.current < 30_000) {
+      return;
+    }
+    lastFetchedUidRef.current = uid;
+    lastCloudFetchTsRef.current = now;
+
     setPresets(loadLocalPresets(uid));
     const legacyOwnerId = localStorage.getItem(LEGACY_MIGRATED_KEY);
 
-    const q = query(collection(db, COLLECTION_NAME), where(documentId(), '<', 'user_'));
-    const unsubscribe = onSnapshot(
-      q,
-      (snapshot) => {
-        setFirestoreQuotaError(false);
-        const chunkMap = new Map<string, Record<number, string>>();
-        const allRawDocs: Array<FormTemplate & { pdfChunkCount?: number }> = [];
+    try {
+      // Scoped queries read ONLY community templates, official templates, and this user's own docs/chunks
+      // (avoiding reading private templates and heavy pdf_chunk__* docs of all other classmates).
+      const [commSnap, offSnap, ownSnap] = await Promise.all([
+        getDocs(query(collection(db, COLLECTION_NAME), where('isCommunity', '==', true))),
+        getDocs(query(collection(db, COLLECTION_NAME), where('isOfficial', '==', true))),
+        getDocs(query(collection(db, COLLECTION_NAME), where('ownerId', '==', uid))),
+      ]);
 
-        snapshot.forEach((docSnap) => {
+      setFirestoreQuotaError(false);
+
+      const chunkMap = new Map<string, Record<number, string>>();
+      const docMap = new Map<string, FormTemplate>();
+
+      const ingestSnap = (snap: Awaited<ReturnType<typeof getDocs>>) => {
+        snap.forEach((docSnap) => {
           if (
             docSnap.id.startsWith('user_profile__') ||
             docSnap.id.startsWith('user_workspace__') ||
-            docSnap.id.startsWith('system_')
+            docSnap.id.startsWith('system_') ||
+            docSnap.id.startsWith('z_telemetry__')
           ) {
             return;
           }
@@ -268,214 +360,228 @@ export function FormTemplatesProvider({ children }: { children: React.ReactNode 
             return;
           }
 
-          const data = docSnap.data() as FormTemplate & { pdfChunkCount?: number };
+          const data = docSnap.data() as FormTemplate;
           if (!data || !data.id || !data.fields) return;
-          allRawDocs.push(data);
-        });
-
-        const localFallbackList = loadLocalTemplates(uid);
-
-        const reassembleTemplate = (item: FormTemplate & { pdfChunkCount?: number }): FormTemplate => {
-          let fullBase64 = item.pdfBase64 || '';
-          const chunkCount = item.pdfChunkCount || 1;
-          if (chunkCount > 1) {
-            const extraChunks = chunkMap.get(item.id) || {};
-            let allChunksReady = true;
-            const parts = [fullBase64];
-            for (let idx = 1; idx < chunkCount; idx++) {
-              if (typeof extraChunks[idx] === 'string') {
-                parts.push(extraChunks[idx]);
-              } else {
-                allChunksReady = false;
-                break;
-              }
-            }
-            if (allChunksReady) {
-              fullBase64 = parts.join('');
-            } else {
-              const localFallback =
-                localFallbackList.find((t) => t.id === item.id) ||
-                loadLocalCommunityTemplates().find((t) => t.id === item.id);
-              if (localFallback?.pdfBase64) {
-                fullBase64 = localFallback.pdfBase64;
-              }
-            }
+          if (!docMap.has(data.id)) {
+            docMap.set(data.id, data);
           }
-          const { pdfChunkCount: _ignored, ...cleanItem } = item;
-          return {
-            ...cleanItem,
-            pdfBase64: fullBase64,
+        });
+      };
+
+      ingestSnap(commSnap);
+      ingestSnap(offSnap);
+      ingestSnap(ownSnap);
+
+      const allRawDocs = Array.from(docMap.values());
+      const localFallbackList = loadLocalTemplates(uid);
+      const localCommList = loadLocalCommunityTemplates();
+
+      // Hydrate multi-chunk PDFs ONLY for active official or this user's personal templates (skip unused community PDFs until added)
+      const activeChunkTargets = allRawDocs.filter(
+        (tpl) =>
+          !tpl.id.startsWith('comm_') &&
+          (Boolean(tpl.isOfficial) || isOfficialTemplateOwner(tpl.ownerId) || tpl.ownerId === uid)
+      );
+      await fetchMissingTemplateChunks(activeChunkTargets, chunkMap, [localFallbackList, localCommList]);
+
+      const allCloudTemplates: FormTemplate[] = allRawDocs.map((item) => {
+        const fallback =
+          localFallbackList.find((t) => t.id === item.id)?.pdfBase64 ||
+          localCommList.find((t) => t.id === item.id)?.pdfBase64 ||
+          '';
+        return assembleTemplatePdf(item, chunkMap, fallback);
+      });
+
+      const officialTemplates: FormTemplate[] = [];
+      const officialById = new Map<string, FormTemplate>();
+
+      for (const tpl of allCloudTemplates) {
+        if (tpl.id.startsWith('comm_')) continue;
+        const isFromPdr = isOfficialTemplateOwner(tpl.ownerId);
+        if (tpl.isOfficial || isFromPdr) {
+          const enrichedOfficial: FormTemplate = {
+            ...tpl,
+            ownerId: tpl.ownerId || OFFICIAL_AUTHOR_ID,
+            ownerName: tpl.ownerName || OFFICIAL_AUTHOR_ID,
+            isOfficial: true,
+            isCommunity: true,
           };
-        };
+          officialTemplates.push(enrichedOfficial);
+          officialById.set(enrichedOfficial.id, enrichedOfficial);
 
-        const allCloudTemplates: FormTemplate[] = allRawDocs.map(reassembleTemplate);
-
-        const officialTemplates: FormTemplate[] = [];
-        const officialById = new Map<string, FormTemplate>();
-
-        for (const tpl of allCloudTemplates) {
-          if (tpl.id.startsWith('comm_')) continue;
-          const isFromPdr = isOfficialTemplateOwner(tpl.ownerId);
-          if (tpl.isOfficial || isFromPdr) {
-            const enrichedOfficial: FormTemplate = {
-              ...tpl,
-              ownerId: tpl.ownerId || OFFICIAL_AUTHOR_ID,
-              ownerName: tpl.ownerName || OFFICIAL_AUTHOR_ID,
-              isOfficial: true,
-              isCommunity: true,
-            };
-            officialTemplates.push(enrichedOfficial);
-            officialById.set(enrichedOfficial.id, enrichedOfficial);
-
-            if (
-              isOfficialTemplateOwner(uid) &&
-              (!tpl.isOfficial || !tpl.isCommunity || !tpl.ownerId) &&
-              !promotedOfficialIdsRef.current.has(tpl.id)
-            ) {
-              promotedOfficialIdsRef.current.add(tpl.id);
-              persistTemplateToFirestore(enrichedOfficial).catch(() => {});
-            }
-          }
-        }
-
-        const loadedTemplates: FormTemplate[] = [];
-        const cloudIds = new Set<string>();
-        const dismissedOfficial = loadDismissedOfficialIds(uid);
-
-        for (const tpl of allCloudTemplates) {
-          if (tpl.id.startsWith('comm_')) continue;
-          if (deletedIdsRef.current.has(tpl.id)) continue;
-
-          const belongsToCurrentUser =
-            tpl.ownerId === uid || (!tpl.ownerId && (legacyOwnerId === uid || isOfficialTemplateOwner(uid)));
-
-          if (belongsToCurrentUser) {
-            const enriched: FormTemplate = isOfficialTemplateOwner(uid)
-              ? {
-                  ...tpl,
-                  ownerId: OFFICIAL_AUTHOR_ID,
-                  ownerName: tpl.ownerName || OFFICIAL_AUTHOR_ID,
-                  isOfficial: true,
-                  isCommunity: true,
-                }
-              : tpl;
-            loadedTemplates.push(enriched);
-            cloudIds.add(enriched.id);
-          }
-        }
-
-        for (const localTpl of localFallbackList) {
           if (
-            localTpl &&
-            localTpl.id &&
-            localTpl.pdfBase64 &&
-            !cloudIds.has(localTpl.id) &&
-            !deletedIdsRef.current.has(localTpl.id)
+            isOfficialTemplateOwner(uid) &&
+            (!tpl.isOfficial || !tpl.isCommunity || !tpl.ownerId) &&
+            !promotedOfficialIdsRef.current.has(tpl.id)
           ) {
-            if (localTpl.ownerId && localTpl.ownerId !== uid && !isOfficialTemplateOwner(uid)) {
-              continue;
-            }
-            const tagged: FormTemplate = isOfficialTemplateOwner(uid)
-              ? {
-                  ...localTpl,
-                  ownerId: OFFICIAL_AUTHOR_ID,
-                  ownerName: localTpl.ownerName || OFFICIAL_AUTHOR_ID,
-                  isOfficial: true,
-                  isCommunity: true,
-                }
-              : { ...localTpl, ownerId: uid };
-            loadedTemplates.push(tagged);
-            cloudIds.add(tagged.id);
-
-            if (isOfficialTemplateOwner(uid)) {
-              officialById.set(tagged.id, tagged);
-              if (!officialTemplates.some((o) => o.id === tagged.id)) {
-                officialTemplates.push(tagged);
-              }
-            }
-
-            if (!uploadedRescueIdsRef.current.has(tagged.id)) {
-              uploadedRescueIdsRef.current.add(tagged.id);
-              persistTemplateToFirestore(tagged).catch((err) => {
-                console.warn('Could not rescue local template to Firestore:', err);
-              });
-            }
+            promotedOfficialIdsRef.current.add(tpl.id);
+            persistTemplateToFirestore(enrichedOfficial).catch(() => {});
           }
         }
-
-        if (!isOfficialTemplateOwner(uid)) {
-          for (const officialTpl of officialTemplates) {
-            if (deletedIdsRef.current.has(officialTpl.id)) continue;
-            if (dismissedOfficial.has(officialTpl.id)) continue;
-
-            const alreadyHasCopy = loadedTemplates.some(
-              (ut) =>
-                ut.id === officialTpl.id ||
-                ut.sourceTemplateId === officialTpl.id ||
-                normalizeTplName(ut.name) === normalizeTplName(officialTpl.name)
-            );
-            if (!alreadyHasCopy) {
-              loadedTemplates.push(officialTpl);
-              cloudIds.add(officialTpl.id);
-            }
-          }
-        }
-
-        const commMap = new Map<string, FormTemplate>();
-        for (const offTpl of officialTemplates) {
-          if (deletedIdsRef.current.has(offTpl.id)) continue;
-          commMap.set(offTpl.id, offTpl);
-        }
-
-        for (const tpl of allCloudTemplates) {
-          if (deletedIdsRef.current.has(tpl.id)) continue;
-          if (tpl.id.startsWith('comm_') || tpl.isCommunity) {
-            const key = tpl.sourceTemplateId || tpl.id;
-            if (!commMap.has(key)) {
-              commMap.set(key, {
-                ...tpl,
-                isCommunity: true,
-                ownerName: tpl.ownerName || tpl.ownerId || 'colega',
-              });
-            }
-          }
-        }
-
-        const commList = Array.from(commMap.values()).sort((a, b) => {
-          if (Boolean(a.isOfficial) !== Boolean(b.isOfficial)) {
-            return a.isOfficial ? -1 : 1;
-          }
-          return (b.createdAt || '').localeCompare(a.createdAt || '');
-        });
-
-        loadedTemplates.sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
-
-        const nextTplFp = getTemplatesFingerprint(loadedTemplates);
-        if (nextTplFp !== lastSavedTplFpRef.current) {
-          lastSavedTplFpRef.current = nextTplFp;
-          setTemplates(loadedTemplates);
-          saveLocalTemplates(uid, loadedTemplates);
-        }
-
-        const nextCommFp = getTemplatesFingerprint(commList);
-        if (nextCommFp !== lastSavedCommFpRef.current) {
-          lastSavedCommFpRef.current = nextCommFp;
-          setCommunityTemplates(commList);
-          saveLocalCommunityTemplates(commList);
-        }
-      },
-      (error) => {
-        console.warn('Firestore snapshot fallback to localStorage:', error);
-        if (isFirestoreQuotaError(error)) setFirestoreQuotaError(true);
-        setTemplates(loadLocalTemplates(uid));
-        setCommunityTemplates(loadLocalCommunityTemplates());
       }
-    );
 
-    return () => {
-      unsubscribe();
-    };
-  }, [activeUserId]);
+      const loadedTemplates: FormTemplate[] = [];
+      const cloudIds = new Set<string>();
+      const dismissedOfficial = loadDismissedOfficialIds(uid);
+
+      for (const tpl of allCloudTemplates) {
+        if (tpl.id.startsWith('comm_')) continue;
+        if (deletedIdsRef.current.has(tpl.id)) continue;
+
+        const belongsToCurrentUser =
+          tpl.ownerId === uid || (!tpl.ownerId && (legacyOwnerId === uid || isOfficialTemplateOwner(uid)));
+
+        if (belongsToCurrentUser) {
+          let hydratedPdfBase64 = tpl.pdfBase64;
+          if (!hydratedPdfBase64 && tpl.sharedPdfSourceId) {
+            hydratedPdfBase64 =
+              officialById.get(tpl.sharedPdfSourceId)?.pdfBase64 ||
+              localFallbackList.find((t) => t.id === tpl.id)?.pdfBase64 ||
+              '';
+          }
+          const enriched: FormTemplate = isOfficialTemplateOwner(uid)
+            ? {
+                ...tpl,
+                pdfBase64: hydratedPdfBase64,
+                ownerId: OFFICIAL_AUTHOR_ID,
+                ownerName: tpl.ownerName || OFFICIAL_AUTHOR_ID,
+                isOfficial: true,
+                isCommunity: true,
+              }
+            : { ...tpl, pdfBase64: hydratedPdfBase64 };
+          loadedTemplates.push(enriched);
+          cloudIds.add(enriched.id);
+        }
+      }
+
+      for (const localTpl of localFallbackList) {
+        if (
+          localTpl &&
+          localTpl.id &&
+          localTpl.pdfBase64 &&
+          !cloudIds.has(localTpl.id) &&
+          !deletedIdsRef.current.has(localTpl.id)
+        ) {
+          if (localTpl.ownerId && localTpl.ownerId !== uid && !isOfficialTemplateOwner(uid)) {
+            continue;
+          }
+          const tagged: FormTemplate = isOfficialTemplateOwner(uid)
+            ? {
+                ...localTpl,
+                ownerId: OFFICIAL_AUTHOR_ID,
+                ownerName: localTpl.ownerName || OFFICIAL_AUTHOR_ID,
+                isOfficial: true,
+                isCommunity: true,
+              }
+            : { ...localTpl, ownerId: uid };
+          loadedTemplates.push(tagged);
+          cloudIds.add(tagged.id);
+
+          if (isOfficialTemplateOwner(uid)) {
+            officialById.set(tagged.id, tagged);
+            if (!officialTemplates.some((o) => o.id === tagged.id)) {
+              officialTemplates.push(tagged);
+            }
+          }
+
+          if (!uploadedRescueIdsRef.current.has(tagged.id)) {
+            uploadedRescueIdsRef.current.add(tagged.id);
+            persistTemplateToFirestore(tagged).catch((err) => {
+              console.warn('Could not rescue local template to Firestore:', err);
+            });
+          }
+        }
+      }
+
+      if (!isOfficialTemplateOwner(uid)) {
+        for (const officialTpl of officialTemplates) {
+          if (deletedIdsRef.current.has(officialTpl.id)) continue;
+          if (dismissedOfficial.has(officialTpl.id)) continue;
+
+          const alreadyHasCopy = loadedTemplates.some(
+            (ut) =>
+              ut.id === officialTpl.id ||
+              ut.sourceTemplateId === officialTpl.id ||
+              ut.sharedPdfSourceId === officialTpl.id ||
+              normalizeTplName(ut.name) === normalizeTplName(officialTpl.name)
+          );
+          if (!alreadyHasCopy) {
+            loadedTemplates.push(officialTpl);
+            cloudIds.add(officialTpl.id);
+          }
+        }
+      }
+
+      const commMap = new Map<string, FormTemplate>();
+      for (const offTpl of officialTemplates) {
+        if (deletedIdsRef.current.has(offTpl.id)) continue;
+        commMap.set(offTpl.id, offTpl);
+      }
+
+      for (const tpl of allCloudTemplates) {
+        if (deletedIdsRef.current.has(tpl.id)) continue;
+        if (tpl.id.startsWith('comm_') || tpl.isCommunity) {
+          const key = tpl.sourceTemplateId || tpl.id;
+          if (!commMap.has(key)) {
+            commMap.set(key, {
+              ...tpl,
+              isCommunity: true,
+              ownerName: tpl.ownerName || tpl.ownerId || 'colega',
+            });
+          }
+        }
+      }
+
+      const commList = Array.from(commMap.values()).sort((a, b) => {
+        if (Boolean(a.isOfficial) !== Boolean(b.isOfficial)) {
+          return a.isOfficial ? -1 : 1;
+        }
+        return (b.createdAt || '').localeCompare(a.createdAt || '');
+      });
+
+      loadedTemplates.sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
+
+      const nextTplFp = getTemplatesFingerprint(loadedTemplates);
+      if (nextTplFp !== lastSavedTplFpRef.current) {
+        lastSavedTplFpRef.current = nextTplFp;
+        setTemplates(loadedTemplates);
+        saveLocalTemplates(uid, loadedTemplates);
+      }
+
+      const nextCommFp = getTemplatesFingerprint(commList);
+      if (nextCommFp !== lastSavedCommFpRef.current) {
+        lastSavedCommFpRef.current = nextCommFp;
+        setCommunityTemplates(commList);
+        saveLocalCommunityTemplates(commList);
+      }
+    } catch (error) {
+      console.warn('Firestore fetch fallback to localStorage:', error);
+      lastFetchedUidRef.current = null;
+      if (isFirestoreQuotaError(error)) setFirestoreQuotaError(true);
+      setTemplates(loadLocalTemplates(uid));
+      setCommunityTemplates(loadLocalCommunityTemplates());
+    }
+  }, []);
+
+  useEffect(() => {
+    const uid = activeUserId;
+    if (!uid) {
+      lastFetchedUidRef.current = null;
+      setTemplates([]);
+      setPresets([]);
+      return;
+    }
+    void loadTemplatesFromCloud(uid);
+  }, [activeUserId, loadTemplatesFromCloud]);
+
+  const refreshTemplates = useCallback(
+    async (force = false) => {
+      const uid = getActiveUserIdFromStorage();
+      if (!uid) return;
+      await loadTemplatesFromCloud(uid, force);
+    },
+    [loadTemplatesFromCloud]
+  );
 
   const saveTemplate = useCallback(async (template: FormTemplate) => {
     const uid = getActiveUserIdFromStorage() || 'anon';
@@ -488,6 +594,11 @@ export function FormTemplatesProvider({ children }: { children: React.ReactNode 
     const targetId = isEditingForeignOfficial ? `${template.id}__${uid}` : template.id;
     deletedIdsRef.current.delete(targetId);
 
+    const sharedSourceId =
+      isEditingForeignOfficial && template.isOfficial
+        ? template.sharedPdfSourceId || template.sourceTemplateId || template.id
+        : template.sharedPdfSourceId;
+
     const taggedTemplate: FormTemplate = stripUndefined({
       ...template,
       id: targetId,
@@ -498,6 +609,7 @@ export function FormTemplatesProvider({ children }: { children: React.ReactNode 
       sourceTemplateId: isEditingForeignOfficial
         ? template.sourceTemplateId || template.id
         : template.sourceTemplateId,
+      ...(sharedSourceId ? { sharedPdfSourceId: sharedSourceId } : {}),
     });
 
     setTemplates((prev) => {
@@ -605,6 +717,7 @@ export function FormTemplatesProvider({ children }: { children: React.ReactNode 
 
     const updatedOwn: FormTemplate = stripUndefined({
       ...template,
+      sharedPdfSourceId: undefined,
       ownerId: isPdr ? OFFICIAL_AUTHOR_ID : template.ownerId || uid,
       ownerName: isPdr ? OFFICIAL_AUTHOR_ID : cleanAuthor,
       isOfficial: isPdr ? true : Boolean(template.isOfficial),
@@ -677,26 +790,35 @@ export function FormTemplatesProvider({ children }: { children: React.ReactNode 
         return existing;
       }
 
-      if (communityTemplate.isOfficial && !isOfficialTemplateOwner(uid)) {
+      // Ensure multi-chunk community PDFs are fully hydrated on demand when added
+      let hydratedCommunity = communityTemplate;
+      if ((communityTemplate.pdfChunkCount || 1) > 1 && !communityTemplate.sharedPdfSourceId) {
+        const chunkMap = new Map<string, Record<number, string>>();
+        await fetchMissingTemplateChunks([communityTemplate], chunkMap);
+        hydratedCommunity = assembleTemplatePdf(communityTemplate, chunkMap, communityTemplate.pdfBase64);
+      }
+
+      if (hydratedCommunity.isOfficial && !isOfficialTemplateOwner(uid)) {
         setTemplates((prev) => {
-          if (prev.some((t) => t.id === communityTemplate.id)) return prev;
-          const next = [communityTemplate, ...prev];
+          if (prev.some((t) => t.id === hydratedCommunity.id)) return prev;
+          const next = [hydratedCommunity, ...prev];
           lastSavedTplFpRef.current = getTemplatesFingerprint(next);
           saveLocalTemplates(uid, next);
           return next;
         });
-        return communityTemplate;
+        return hydratedCommunity;
       }
 
       const personalId = `${baseId.replace(/^comm_/, '')}__${uid}`;
       deletedIdsRef.current.delete(personalId);
       const personalCopy: FormTemplate = stripUndefined({
-        ...communityTemplate,
+        ...hydratedCommunity,
         id: personalId,
         ownerId: uid,
         isOfficial: false,
         isCommunity: false,
-        sourceTemplateId: communityTemplate.id,
+        sourceTemplateId: hydratedCommunity.id,
+        sharedPdfSourceId: undefined,
         createdAt: new Date().toISOString(),
       });
 
@@ -815,6 +937,7 @@ export function FormTemplatesProvider({ children }: { children: React.ReactNode 
       savePreset,
       deletePreset,
       getPresetsForForm,
+      refreshTemplates,
       firestoreQuotaError,
     }),
     [
@@ -833,6 +956,7 @@ export function FormTemplatesProvider({ children }: { children: React.ReactNode 
       savePreset,
       deletePreset,
       getPresetsForForm,
+      refreshTemplates,
       firestoreQuotaError,
     ]
   );

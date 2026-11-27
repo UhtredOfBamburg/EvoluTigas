@@ -145,6 +145,7 @@ export default function Formularios({ embedded = false, isExpanded = false }: Fo
     getPresetsForForm,
     savePreset,
     deletePreset,
+    refreshTemplates,
     firestoreQuotaError,
   } = useFormTemplates();
 
@@ -170,6 +171,9 @@ export default function Formularios({ embedded = false, isExpanded = false }: Fo
     } else {
       setTemplatesPanelTab(tab);
       setIsManagingTemplates(true);
+      if (tab === 'comunitigas') {
+        void refreshTemplates();
+      }
     }
   };
 

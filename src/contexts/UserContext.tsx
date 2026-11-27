@@ -1,6 +1,6 @@
-import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
+import React, { createContext, useContext, useState, useEffect, useCallback, useRef } from 'react';
 import { db, stripUndefined, isFirestoreQuotaError } from '@/lib/firebase';
-import { doc, getDoc, setDoc, collection, onSnapshot, query, where, documentId } from 'firebase/firestore';
+import { doc, getDoc, getDocs, setDoc, collection, query, where, documentId } from 'firebase/firestore';
 import {
   syncAllLocalWorkspaceWithCloud,
   subscribeWorkspaceFromCloud,
@@ -285,6 +285,8 @@ export function UserProvider({ children }: { children: React.ReactNode }) {
   const [isAiModalOpen, setIsAiModalOpen] = useState(false);
   const [sharedBuiltinKey, setSharedBuiltinKey] = useState<string>(() => getBuiltinGeminiApiKey());
   const [firestoreQuotaError, setFirestoreQuotaError] = useState(false);
+  const justLoggedInUidRef = useRef<string | null>(null);
+  const sharedKeyFetchedRef = useRef(false);
 
   useEffect(() => {
     if (!currentUser) {
@@ -312,29 +314,38 @@ export function UserProvider({ children }: { children: React.ReactNode }) {
     });
   }, [currentUser]);
 
-  // Real-time sync ONLY of shared builtin key & user_profile__* docs (avoids downloading PDFs & patient workspaces)
+  // One-shot read of shared builtin key on startup, and profiles list ONLY when logged out (AuthGate)
   useEffect(() => {
-    const unsubSharedKey = onSnapshot(
-      doc(db, 'formTemplates', 'system_shared_ai_config'),
-      (docSnap) => {
-        if (!docSnap.exists()) return;
-        const cfg = docSnap.data() as { geminiKey?: string } | undefined;
-        if (cfg && typeof cfg.geminiKey === 'string') {
-          const clean = cfg.geminiKey.trim();
-          try {
-            if (clean) {
-              localStorage.setItem(SHARED_BUILTIN_KEY_STORAGE, clean);
-            } else {
-              localStorage.removeItem(SHARED_BUILTIN_KEY_STORAGE);
-            }
-          } catch {}
-          setSharedBuiltinKey(clean || getBuiltinGeminiApiKey());
-        }
-      },
-      (err) => {
-        if (isFirestoreQuotaError(err)) setFirestoreQuotaError(true);
-      }
-    );
+    let cancelled = false;
+
+    if (!sharedKeyFetchedRef.current) {
+      sharedKeyFetchedRef.current = true;
+      getDoc(doc(db, 'formTemplates', 'system_shared_ai_config'))
+        .then((docSnap) => {
+          if (cancelled || !docSnap.exists()) return;
+          const cfg = docSnap.data() as { geminiKey?: string } | undefined;
+          if (cfg && typeof cfg.geminiKey === 'string') {
+            const clean = cfg.geminiKey.trim();
+            try {
+              if (clean) {
+                localStorage.setItem(SHARED_BUILTIN_KEY_STORAGE, clean);
+              } else {
+                localStorage.removeItem(SHARED_BUILTIN_KEY_STORAGE);
+              }
+            } catch {}
+            setSharedBuiltinKey(clean || getBuiltinGeminiApiKey());
+          }
+        })
+        .catch((err) => {
+          if (!cancelled && isFirestoreQuotaError(err)) setFirestoreQuotaError(true);
+        });
+    }
+
+    if (currentUser?.id) {
+      return () => {
+        cancelled = true;
+      };
+    }
 
     const profilesQuery = query(
       collection(db, 'formTemplates'),
@@ -342,13 +353,12 @@ export function UserProvider({ children }: { children: React.ReactNode }) {
       where(documentId(), '<', 'user_profile__\uf8ff')
     );
 
-    const unsubProfiles = onSnapshot(
-      profilesQuery,
-      (snap) => {
+    getDocs(profilesQuery)
+      .then((snap) => {
+        if (cancelled) return;
         setFirestoreQuotaError(false);
         const reg = loadLocalRegistry();
         let changed = false;
-        const activeUid = getActiveUserIdFromStorage();
 
         snap.forEach((docSnap) => {
           const data = docSnap.data() as AppUser;
@@ -361,39 +371,21 @@ export function UserProvider({ children }: { children: React.ReactNode }) {
               aiConnections: mergedAi,
             };
             changed = true;
-
-            if (activeUid && data.id === activeUid) {
-              setCurrentUser((prev) => {
-                if (!prev || prev.id !== activeUid) return prev;
-                const nextAi = mergeAiConnections(data.aiConnections, prev.aiConnections);
-                const nextUser: AppUser = {
-                  ...prev,
-                  ...data,
-                  aiConnections: nextAi,
-                };
-                try {
-                  localStorage.setItem(CURRENT_USER_KEY, JSON.stringify(nextUser));
-                } catch {}
-                return nextUser;
-              });
-            }
           }
         });
         if (changed) {
           saveLocalRegistry(reg);
           setKnownUsers(Object.values(reg).sort((a, b) => a.name.localeCompare(b.name)));
         }
-      },
-      (err) => {
-        if (isFirestoreQuotaError(err)) setFirestoreQuotaError(true);
-      }
-    );
+      })
+      .catch((err) => {
+        if (!cancelled && isFirestoreQuotaError(err)) setFirestoreQuotaError(true);
+      });
 
     return () => {
-      unsubSharedKey();
-      unsubProfiles();
+      cancelled = true;
     };
-  }, []);
+  }, [currentUser?.id]);
 
   const updateSharedBuiltinKey = useCallback(async (key: string) => {
     const clean = (key || '').trim();
@@ -475,62 +467,71 @@ export function UserProvider({ children }: { children: React.ReactNode }) {
     });
   }, []);
 
-  // Automatically sync active user profile & workspace on startup and in real-time across browsers/devices
+  // Automatically sync active user profile & workspace on startup (skipping duplicate read right after login)
   useEffect(() => {
     if (!currentUser?.id) return;
     const uid = currentUser.id;
+    const skipInitialFetch = justLoggedInUidRef.current === uid;
+    if (skipInitialFetch) {
+      justLoggedInUidRef.current = null;
+    }
 
-    (async () => {
-      try {
-        const snap = await getDoc(doc(db, 'formTemplates', `user_profile__${uid}`));
-        const cloudData = snap.exists() ? (snap.data() as AppUser) : undefined;
-        const mergedAi = mergeAiConnections(cloudData?.aiConnections, currentUser.aiConnections);
-
-        const syncedUser: AppUser = {
-          ...currentUser,
-          ...(cloudData || {}),
-          id: uid,
-          name: cloudData?.name || currentUser.name,
-          aiConnections: mergedAi,
-        };
-
-        setCurrentUser(syncedUser);
+    if (!skipInitialFetch) {
+      (async () => {
         try {
-          localStorage.setItem(CURRENT_USER_KEY, JSON.stringify(syncedUser));
-        } catch {}
-        const reg = loadLocalRegistry();
-        reg[uid] = syncedUser;
-        saveLocalRegistry(reg);
+          const snap = await getDoc(doc(db, 'formTemplates', `user_profile__${uid}`));
+          const cloudData = snap.exists() ? (snap.data() as AppUser) : undefined;
+          const mergedAi = mergeAiConnections(cloudData?.aiConnections, currentUser.aiConnections);
 
-        const safeCloudProfile = stripUndefined({
-          id: syncedUser.id,
-          name: syncedUser.name,
-          hasPassword: Boolean(syncedUser.hasPassword),
-          ...(syncedUser.passwordHash ? { passwordHash: syncedUser.passwordHash } : {}),
-          createdAt: syncedUser.createdAt || new Date().toISOString(),
-          aiConnections: mergedAi,
-        });
-        const needsCloudProfileWrite =
-          !cloudData ||
-          cloudData.name !== safeCloudProfile.name ||
-          Boolean(cloudData.hasPassword) !== Boolean(safeCloudProfile.hasPassword) ||
-          (cloudData.passwordHash || '') !== (safeCloudProfile.passwordHash || '') ||
-          JSON.stringify(normalizeAiConnections(cloudData.aiConnections)) !==
-            JSON.stringify(safeCloudProfile.aiConnections);
+          const syncedUser: AppUser = {
+            ...currentUser,
+            ...(cloudData || {}),
+            id: uid,
+            name: cloudData?.name || currentUser.name,
+            aiConnections: mergedAi,
+          };
 
-        if (needsCloudProfileWrite) {
-          await setDoc(doc(db, 'formTemplates', `user_profile__${uid}`), safeCloudProfile, {
-            merge: true,
+          setCurrentUser(syncedUser);
+          try {
+            localStorage.setItem(CURRENT_USER_KEY, JSON.stringify(syncedUser));
+          } catch {}
+          const reg = loadLocalRegistry();
+          reg[uid] = syncedUser;
+          saveLocalRegistry(reg);
+
+          const safeCloudProfile = stripUndefined({
+            id: syncedUser.id,
+            name: syncedUser.name,
+            hasPassword: Boolean(syncedUser.hasPassword),
+            ...(syncedUser.passwordHash ? { passwordHash: syncedUser.passwordHash } : {}),
+            createdAt: syncedUser.createdAt || new Date().toISOString(),
+            aiConnections: mergedAi,
           });
-        }
-      } catch (err) {
-        if (isFirestoreQuotaError(err)) setFirestoreQuotaError(true);
-      }
-    })();
+          const needsCloudProfileWrite =
+            !cloudData ||
+            cloudData.name !== safeCloudProfile.name ||
+            Boolean(cloudData.hasPassword) !== Boolean(safeCloudProfile.hasPassword) ||
+            (cloudData.passwordHash || '') !== (safeCloudProfile.passwordHash || '') ||
+            JSON.stringify(normalizeAiConnections(cloudData.aiConnections)) !==
+              JSON.stringify(safeCloudProfile.aiConnections);
 
-    migrateLegacyDataToFirstUser(uid);
-    syncAllLocalWorkspaceWithCloud(uid);
-    const unsubWorkspace = subscribeWorkspaceFromCloud(uid);
+          if (needsCloudProfileWrite) {
+            await setDoc(doc(db, 'formTemplates', `user_profile__${uid}`), safeCloudProfile, {
+              merge: true,
+            });
+          }
+        } catch (err) {
+          if (isFirestoreQuotaError(err)) setFirestoreQuotaError(true);
+        }
+      })();
+
+      migrateLegacyDataToFirstUser(uid);
+      syncAllLocalWorkspaceWithCloud(uid).then((res) => {
+        if (res.quotaError) setFirestoreQuotaError(true);
+      });
+    }
+
+    const unsubWorkspace = subscribeWorkspaceFromCloud(uid, () => setFirestoreQuotaError(true));
 
     return () => {
       unsubWorkspace();
@@ -602,8 +603,10 @@ export function UserProvider({ children }: { children: React.ReactNode }) {
           };
 
           migrateLegacyDataToFirstUser(userId);
+          justLoggedInUidRef.current = userId;
           persistUser(updatedUser, { skipCloudSync: cloudLookupFailed });
-          await syncAllLocalWorkspaceWithCloud(userId);
+          const syncRes = await syncAllLocalWorkspaceWithCloud(userId);
+          if (syncRes.quotaError) setFirestoreQuotaError(true);
           window.dispatchEvent(new Event('evolutigas-user-changed'));
           return { ok: true, isNew: false };
         }
@@ -619,9 +622,11 @@ export function UserProvider({ children }: { children: React.ReactNode }) {
 
         migrateLegacyDataToFirstUser(userId);
         // Never overwrite an existing cloud profile with blank defaults if Firestore read failed (e.g. 429 quota)
+        justLoggedInUidRef.current = userId;
         persistUser(newUser, { skipCloudSync: cloudLookupFailed });
         if (!cloudLookupFailed) {
-          await syncAllLocalWorkspaceWithCloud(userId);
+          const syncRes = await syncAllLocalWorkspaceWithCloud(userId);
+          if (syncRes.quotaError) setFirestoreQuotaError(true);
         }
         window.dispatchEvent(new Event('evolutigas-user-changed'));
         return { ok: true, isNew: !cloudLookupFailed };

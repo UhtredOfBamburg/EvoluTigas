@@ -35,6 +35,8 @@ export interface FormTemplate {
   isOfficial?: boolean;
   isCommunity?: boolean;
   sourceTemplateId?: string;
+  sharedPdfSourceId?: string;
+  pdfChunkCount?: number;
   category?: 'receita' | 'atestado' | 'guia' | 'exames' | 'outro';
   isBuiltIn?: boolean;
   pdfBase64: string;

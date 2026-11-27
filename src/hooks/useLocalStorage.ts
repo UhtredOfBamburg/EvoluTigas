@@ -1,9 +1,29 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { getActiveUserIdFromStorage } from '@/contexts/UserContext';
-import { db } from '@/lib/firebase';
+import { db, isFirestoreQuotaError } from '@/lib/firebase';
 import { doc, getDoc, onSnapshot, setDoc } from 'firebase/firestore';
 
+const WORKSPACE_SYNC_DEBOUNCE_MS = 2000;
 const firestoreDebounceTimers = new Map<string, ReturnType<typeof setTimeout>>();
+const pendingWorkspaceFlushes = new Map<string, () => void>();
+let flushListenersAttached = false;
+
+function ensureFlushListeners() {
+  if (flushListenersAttached || typeof window === 'undefined') return;
+  flushListenersAttached = true;
+
+  const flushAll = () => {
+    const flushes = Array.from(pendingWorkspaceFlushes.values());
+    flushes.forEach((fn) => fn());
+  };
+
+  window.addEventListener('pagehide', flushAll);
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') {
+      flushAll();
+    }
+  });
+}
 
 export function resolveScopedStorageKey(rawKey: string, userId?: string | null): string {
   if (rawKey.startsWith('evolutigas_auth_') || rawKey.startsWith('evolutigas_global_')) {
@@ -76,13 +96,17 @@ export function writeScopedLocalStorage<T>(
       })
     );
 
-    if (syncFirestore && currentUid && !rawKey.startsWith('evolutigas_auth_')) {
+    if (syncFirestore && currentUid && prevRaw !== serialized && !rawKey.startsWith('evolutigas_auth_')) {
+      ensureFlushListeners();
       const timerId = `${currentUid}::${rawKey}`;
       const existing = firestoreDebounceTimers.get(timerId);
       if (existing) clearTimeout(existing);
 
-      const timer = setTimeout(() => {
+      const flushNow = () => {
+        const activeTimer = firestoreDebounceTimers.get(timerId);
+        if (activeTimer) clearTimeout(activeTimer);
         firestoreDebounceTimers.delete(timerId);
+        pendingWorkspaceFlushes.delete(timerId);
         const ts = getLocalKeyTimestamp(rawKey, currentUid) || Date.now();
         setDoc(
           doc(db, 'formTemplates', `user_workspace__${currentUid}`),
@@ -100,8 +124,10 @@ export function writeScopedLocalStorage<T>(
         ).catch((err) => {
           console.warn('Firestore workspace sync error:', err);
         });
-      }, 350);
+      };
 
+      pendingWorkspaceFlushes.set(timerId, flushNow);
+      const timer = setTimeout(flushNow, WORKSPACE_SYNC_DEBOUNCE_MS);
       firestoreDebounceTimers.set(timerId, timer);
     }
   } catch (err) {
@@ -114,8 +140,8 @@ export function writeScopedLocalStorage<T>(
  * - Pulls any newer or missing keys from Firestore into localStorage.
  * - Pushes any local keys that are missing or newer in localStorage up to Firestore.
  */
-export async function syncAllLocalWorkspaceWithCloud(userId: string): Promise<void> {
-  if (typeof window === 'undefined' || !userId) return;
+export async function syncAllLocalWorkspaceWithCloud(userId: string): Promise<{ quotaError: boolean }> {
+  if (typeof window === 'undefined' || !userId) return { quotaError: false };
   try {
     const docRef = doc(db, 'formTemplates', `user_workspace__${userId}`);
     const snap = await getDoc(docRef);
@@ -199,8 +225,10 @@ export async function syncAllLocalWorkspaceWithCloud(userId: string): Promise<vo
         { merge: true }
       );
     }
+    return { quotaError: false };
   } catch (err) {
     console.warn('Failed to sync workspace with cloud:', err);
+    return { quotaError: isFirestoreQuotaError(err) };
   }
 }
 
@@ -208,7 +236,7 @@ export async function syncAllLocalWorkspaceWithCloud(userId: string): Promise<vo
  * Real-time subscription to the user's cloud workspace document so changes made in
  * Chrome immediately appear in Safari, mobile, or the preview window.
  */
-export function subscribeWorkspaceFromCloud(userId: string): () => void {
+export function subscribeWorkspaceFromCloud(userId: string, onQuotaError?: () => void): () => void {
   if (typeof window === 'undefined' || !userId) return () => {};
   const docRef = doc(db, 'formTemplates', `user_workspace__${userId}`);
 
@@ -240,8 +268,10 @@ export function subscribeWorkspaceFromCloud(userId: string): () => void {
         }
       });
     },
-    () => {
-      // Ignore offline snapshot errors
+    (err) => {
+      if (onQuotaError && isFirestoreQuotaError(err)) {
+        onQuotaError();
+      }
     }
   );
 }
