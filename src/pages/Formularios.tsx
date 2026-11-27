@@ -538,9 +538,14 @@ export default function Formularios({ embedded = false, isExpanded = false }: Fo
     });
   }, [activeTemplate?.id, templateValues.nome, templateValues.dias, templateValues.cid]);
 
-  // Real-time PDF generation into live viewer
+  // Real-time PDF generation into live viewer (cancela renders antigos + debounce adaptativo)
+  const lastRenderedTplIdRef = useRef<string>('');
   useEffect(() => {
     if (!activeTemplate) return;
+    let cancelled = false;
+    const isTemplateSwitch = lastRenderedTplIdRef.current !== activeTemplate.id;
+    const delayMs = isTemplateSwitch ? 35 : 320;
+
     const timer = setTimeout(() => {
       generateFilledPdf(activeTemplate, templateValues, {
         fieldFontSizes,
@@ -548,14 +553,22 @@ export default function Formularios({ embedded = false, isExpanded = false }: Fo
         halfSheetMode,
       })
         .then((bytes) => {
-          setPdfBytes(bytes);
+          if (!cancelled) {
+            lastRenderedTplIdRef.current = activeTemplate.id;
+            setPdfBytes(bytes);
+          }
         })
         .catch((err) => {
-          console.error('Error generating live PDF preview:', err);
+          if (!cancelled) {
+            console.error('Error generating live PDF preview:', err);
+          }
         });
-    }, 240);
+    }, delayMs);
 
-    return () => clearTimeout(timer);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
   }, [activeTemplate, templateValues, fieldFontSizes, fieldAlignments, halfSheetMode]);
 
   // Group fields across 1ª Via and 2ª Via so the user fills each field only once

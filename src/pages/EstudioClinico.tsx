@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Button, Input } from '@/components/ui';
 import {
   FileText,
@@ -72,8 +72,44 @@ export default function EstudioClinico() {
   const [aiSuggestion, setAiSuggestion] = useState('');
   const [copiedAnamnese, setCopiedAnamnese] = useState(false);
   const [isFetchingCep, setIsFetchingCep] = useState(false);
+  const [anamneseDraft, setAnamneseDraft] = useState<string>(activeTab.anamnese || '');
 
   const anamneseRef = useRef<HTMLTextAreaElement>(null);
+  const anamneseSyncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const activeTabIdRef = useRef<string>(activeTab.id);
+
+  // Sync draft when switching patient tabs or when external features (Exam Reader / Docs) update anamnese
+  useEffect(() => {
+    if (anamneseSyncTimerRef.current) {
+      clearTimeout(anamneseSyncTimerRef.current);
+      anamneseSyncTimerRef.current = null;
+    }
+    activeTabIdRef.current = activeTab.id;
+    setAnamneseDraft(activeTab.anamnese || '');
+  }, [activeTab.id, activeTab.anamnese]);
+
+  const handleAnamneseChange = (nextVal: string) => {
+    setAnamneseDraft(nextVal);
+    if (anamneseSyncTimerRef.current) clearTimeout(anamneseSyncTimerRef.current);
+    const targetTabId = activeTab.id;
+    anamneseSyncTimerRef.current = setTimeout(() => {
+      anamneseSyncTimerRef.current = null;
+      if (activeTabIdRef.current === targetTabId) {
+        updateActivePatient({ anamnese: nextVal });
+      }
+    }, 220);
+  };
+
+  const flushAnamneseImmediate = (overrideText?: string) => {
+    if (anamneseSyncTimerRef.current) {
+      clearTimeout(anamneseSyncTimerRef.current);
+      anamneseSyncTimerRef.current = null;
+    }
+    const textToSave = overrideText !== undefined ? overrideText : anamneseDraft;
+    if (textToSave !== activeTab.anamnese) {
+      updateActivePatient({ anamnese: textToSave });
+    }
+  };
 
   const examCount = useMemo(
     () => activeTab.examMessages.filter((m) => m.role === 'assistant').length,
@@ -92,7 +128,7 @@ export default function EstudioClinico() {
 
   const applyTransformToAnamnese = (transformFn: (s: string) => string, successLabel: string) => {
     const el = anamneseRef.current;
-    const current = activeTab.anamnese || '';
+    const current = anamneseDraft || '';
     if (!current.trim()) {
       toast('Digite ou cole um texto na anamnese primeiro.', 'info');
       return;
@@ -104,7 +140,8 @@ export default function EstudioClinico() {
       const selected = current.slice(start, end);
       const replaced = transformFn(selected);
       const updated = current.slice(0, start) + replaced + current.slice(end);
-      updateActivePatient({ anamnese: updated });
+      setAnamneseDraft(updated);
+      flushAnamneseImmediate(updated);
       requestAnimationFrame(() => {
         el.focus();
         el.setSelectionRange(start, start + replaced.length);
@@ -113,7 +150,9 @@ export default function EstudioClinico() {
       return;
     }
 
-    updateActivePatient({ anamnese: transformFn(current) });
+    const updated = transformFn(current);
+    setAnamneseDraft(updated);
+    flushAnamneseImmediate(updated);
     toast(`${successLabel} aplicado a todo o texto.`, 'success');
   };
 
@@ -141,17 +180,15 @@ export default function EstudioClinico() {
   };
 
   const handleInsertSkeleton = () => {
-    const current = activeTab.anamnese || '';
-    if (!current.trim()) {
-      updateActivePatient({ anamnese: HDA_SKELETON });
-    } else {
-      updateActivePatient({ anamnese: `${current.trimEnd()}\n\n${HDA_SKELETON}` });
-    }
+    const current = anamneseDraft || '';
+    const updated = !current.trim() ? HDA_SKELETON : `${current.trimEnd()}\n\n${HDA_SKELETON}`;
+    setAnamneseDraft(updated);
+    flushAnamneseImmediate(updated);
     toast('Esqueleto HDA/CD inserido na anamnese.', 'success');
   };
 
   const handleCopyAnamnese = async () => {
-    const text = activeTab.anamnese.trim();
+    const text = anamneseDraft.trim();
     if (!text) {
       toast('Anamnese vazia.', 'info');
       return;
@@ -165,7 +202,7 @@ export default function EstudioClinico() {
   };
 
   const handleAiOrganize = async (goal: 'adaptador' | 'revisor') => {
-    const raw = activeTab.anamnese.trim();
+    const raw = anamneseDraft.trim();
     if (!raw) {
       toast('Escreva ou cole suas notas na anamnese primeiro.', 'info');
       return;
@@ -757,13 +794,14 @@ export default function EstudioClinico() {
               <div className="p-3 bg-white flex-1">
                 <textarea
                   ref={anamneseRef}
-                  value={activeTab.anamnese}
-                  onChange={(e) => updateActivePatient({ anamnese: e.target.value })}
+                  value={anamneseDraft}
+                  onChange={(e) => handleAnamneseChange(e.target.value)}
+                  onBlur={() => flushAnamneseImmediate()}
                   placeholder={`Escreva livremente aqui a evolução, HDA, exame físico ou notas do paciente...\n\nDica: selecione um trecho e clique em AA CAPS LOCK acima para converter apenas a seleção, ou insira exames transcritos direto da aba "Leitor de Exames".`}
                   className="w-full min-h-[470px] h-[calc(100vh-370px)] resize-y rounded-lg border border-slate-200 bg-[#FDFCF9] p-3.5 text-sm leading-relaxed text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-teal-600 focus:bg-white font-sans"
                 />
                 <div className="mt-2 flex items-center justify-between text-[11px] text-slate-400">
-                  <span>Salvo automaticamente nesta aba · {activeTab.anamnese.length} caracteres</span>
+                  <span>Salvo automaticamente nesta aba · {anamneseDraft.length} caracteres</span>
                   <span>
                     {examCount > 0 ? (
                       <button

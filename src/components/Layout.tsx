@@ -126,6 +126,16 @@ export default function Layout() {
     (m) => location.pathname === m.to || location.pathname.startsWith(`${m.to}/`)
   );
 
+  const preloadedModulesRef = useRef(false);
+  const preloadOptionalModules = () => {
+    if (preloadedModulesRef.current) return;
+    preloadedModulesRef.current = true;
+    void import('@/pages/Enfermaria/EnfermariaList');
+    void import('@/pages/Ambulatorio');
+    void import('@/pages/Calculadoras');
+    void import('@/pages/AiTools');
+  };
+
   return (
     <div className="flex flex-col h-screen w-full bg-[#F9F8F5] text-slate-900 font-sans overflow-hidden">
       {/* Editorial Contido Topbar */}
@@ -171,7 +181,12 @@ export default function Layout() {
               ))}
 
               {/* Módulos Opcionais Dropdown */}
-              <div ref={modulesRef} className="relative">
+              <div
+                ref={modulesRef}
+                className="relative"
+                onMouseEnter={preloadOptionalModules}
+                onFocus={preloadOptionalModules}
+              >
                 <button
                   type="button"
                   onClick={() => setIsModulesOpen((v) => !v)}

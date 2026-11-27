@@ -347,11 +347,23 @@ export function groupMirroredFields(
   return groups;
 }
 
+const BASE64_BYTES_CACHE = new Map<string, Uint8Array>();
+
 export function base64ToBytes(base64: string): Uint8Array {
-  const clean = base64.includes(',') ? base64.split(',')[1] : base64;
-  const binary = atob(clean.trim());
+  const clean = (base64.includes(',') ? base64.split(',')[1] : base64).trim();
+  const cacheKey = `${clean.length}:${clean.slice(0, 48)}:${clean.slice(-24)}`;
+  const cached = BASE64_BYTES_CACHE.get(cacheKey);
+  if (cached) return cached;
+
+  const binary = atob(clean);
   const bytes = new Uint8Array(binary.length);
   for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+
+  if (BASE64_BYTES_CACHE.size >= 16) {
+    const oldestKey = BASE64_BYTES_CACHE.keys().next().value;
+    if (oldestKey) BASE64_BYTES_CACHE.delete(oldestKey);
+  }
+  BASE64_BYTES_CACHE.set(cacheKey, bytes);
   return bytes;
 }
 
@@ -944,11 +956,12 @@ export async function generateFilledPdf(
   // Transform Receita Simples & Pedido de Exames into the A4 Landscape 2-Half layout
   // (like Receita de Controle Especial, with 1st half filled and 2nd half with blank information)
   const filledSourceDoc = await PDFDocument.load(filledPdfBytes);
-  const blankSourceDoc = await PDFDocument.load(origPdfBytes);
+  const blankSourceDoc =
+    halfSheetMode === 'half_blank_form' ? await PDFDocument.load(origPdfBytes) : null;
   const outDoc = await PDFDocument.create();
 
   const filledPages = filledSourceDoc.getPages();
-  const blankPages = blankSourceDoc.getPages();
+  const blankPages = blankSourceDoc ? blankSourceDoc.getPages() : [];
 
   for (let i = 0; i < filledPages.length; i++) {
     const filledPage = filledPages[i];

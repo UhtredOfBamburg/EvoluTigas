@@ -116,6 +116,11 @@ export function GlobalCommandPalette({
   isOpen: boolean;
   onClose: () => void;
 }) {
+  if (!isOpen) return null;
+  return <GlobalCommandPaletteInner onClose={onClose} />;
+}
+
+function GlobalCommandPaletteInner({ onClose }: { onClose: () => void }) {
   const navigate = useNavigate();
   const { patients } = useEnfermariaPatients();
   const { templates } = useFormTemplates();
@@ -127,12 +132,10 @@ export function GlobalCommandPalette({
   const inputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
-    if (isOpen) {
-      setQuery('');
-      setSelectedIndex(0);
-      setTimeout(() => inputRef.current?.focus(), 20);
-    }
-  }, [isOpen]);
+    setQuery('');
+    setSelectedIndex(0);
+    setTimeout(() => inputRef.current?.focus(), 20);
+  }, []);
 
   const allItems = useMemo<CommandItem[]>(() => {
     const items: CommandItem[] = [];
@@ -295,7 +298,6 @@ export function GlobalCommandPalette({
   }, [query]);
 
   useEffect(() => {
-    if (!isOpen) return;
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.preventDefault();
@@ -315,9 +317,7 @@ export function GlobalCommandPalette({
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isOpen, filteredItems, selectedIndex, onClose]);
-
-  if (!isOpen) return null;
+  }, [filteredItems, selectedIndex, onClose]);
 
   return (
     <div

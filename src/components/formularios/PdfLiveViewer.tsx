@@ -113,7 +113,8 @@ export function PdfLiveViewer({
           if (cancelled) return;
 
           const unscaled = page.getViewport({ scale: 1, rotation });
-          const targetScale = getSafeCanvasScale(unscaled.width, unscaled.height, isIOS ? 1.65 : 2.1);
+          const desiredScale = compact ? (isIOS ? 1.4 : 1.65) : isIOS ? 1.65 : 2.1;
+          const targetScale = getSafeCanvasScale(unscaled.width, unscaled.height, desiredScale);
           const viewport = page.getViewport({ scale: targetScale, rotation });
 
           const canvas = document.createElement('canvas');
@@ -132,7 +133,7 @@ export function PdfLiveViewer({
             return;
           }
 
-          const dataUrl = canvas.toDataURL('image/jpeg', 0.92);
+          const dataUrl = canvas.toDataURL('image/jpeg', compact ? 0.88 : 0.92);
           // Free iOS WebKit canvas backing memory immediately
           canvas.width = 0;
           canvas.height = 0;
@@ -171,7 +172,7 @@ export function PdfLiveViewer({
         loadingTask.destroy().catch(() => {});
       }
     };
-  }, [pdfBytes, rotation, isIOS]);
+  }, [pdfBytes, rotation, isIOS, compact]);
 
   // Keep body print portal class and @page orientation synchronized so both direct button print and Ctrl+P work
   useEffect(() => {
