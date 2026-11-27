@@ -12,6 +12,18 @@
     <script>
       (function() {
         if ('serviceWorker' in navigator) {
+          var hadController = !!navigator.serviceWorker.controller;
+          var reloaded = false;
+          navigator.serviceWorker.addEventListener('controllerchange', function() {
+            if (!hadController || reloaded) return;
+            try {
+              var last = Number(sessionStorage.getItem('evolutigas_sw_reload_ts') || '0');
+              if (Date.now() - last < 15000) return;
+              sessionStorage.setItem('evolutigas_sw_reload_ts', String(Date.now()));
+            } catch (e) {}
+            reloaded = true;
+            window.location.reload();
+          });
           navigator.serviceWorker.getRegistrations().then(function(regs) {
             for (var i = 0; i < regs.length; i++) {
               var reg = regs[i];
