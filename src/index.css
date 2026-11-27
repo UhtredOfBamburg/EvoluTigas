@@ -383,14 +383,22 @@ html.night-shift .bg-\[\#FDFCF9\] {
   background-color: var(--night-bg) !important;
   color: #ECEFF4 !important;
 }
+html.night-shift .bg-\[\#FAF9F6\],
 html.night-shift .bg-\[\#F4F2EC\],
 html.night-shift .bg-\[\#EFECE5\],
+html.night-shift .bg-\[\#EAE6DC\],
 html.night-shift .bg-\[\#EBE7DD\]\/80 {
   background-color: var(--night-surface-subtle) !important;
   color: #CBD5E1 !important;
 }
+html.night-shift .hover\:bg-\[\#F4F2EC\]:hover,
+html.night-shift .hover\:bg-\[\#EAE6DC\]:hover,
+html.night-shift .hover\:bg-\[\#E6E3DC\]:hover {
+  background-color: var(--night-surface-hover) !important;
+}
 html.night-shift .border-\[\#E6E3DC\],
-html.night-shift .border-\[\#CFC9BE\] {
+html.night-shift .border-\[\#CFC9BE\],
+html.night-shift .divide-\[\#E6E3DC\] > :not([hidden]) ~ :not([hidden]) {
   border-color: var(--night-border) !important;
 }
 
