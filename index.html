@@ -12,9 +12,12 @@
     <script>
       (function() {
         if ('serviceWorker' in navigator) {
+          var base = location.pathname.indexOf('/EvoluTigas/') === 0 ? '/EvoluTigas/' : '/';
           var hadController = !!navigator.serviceWorker.controller;
           var reloaded = false;
-          navigator.serviceWorker.addEventListener('controllerchange', function() {
+          var activeReg = null;
+          var lastCheck = Date.now();
+          var triggerReload = function() {
             if (!hadController || reloaded) return;
             try {
               var last = Number(sessionStorage.getItem('evolutigas_sw_reload_ts') || '0');
@@ -23,7 +26,8 @@
             } catch (e) {}
             reloaded = true;
             window.location.reload();
-          });
+          };
+          navigator.serviceWorker.addEventListener('controllerchange', triggerReload);
           navigator.serviceWorker.getRegistrations().then(function(regs) {
             for (var i = 0; i < regs.length; i++) {
               var reg = regs[i];
@@ -35,6 +39,16 @@
               }
             }
           }).catch(function() {});
+          navigator.serviceWorker.register(base + 'sw.js', { scope: base, updateViaCache: 'none' }).then(function(reg) {
+            activeReg = reg;
+            reg.update();
+          }).catch(function() {});
+          document.addEventListener('visibilitychange', function() {
+            if (document.visibilityState === 'visible' && activeReg && Date.now() - lastCheck > 60000) {
+              lastCheck = Date.now();
+              activeReg.update().catch(function() {});
+            }
+          });
         }
       })();
     </script>
