@@ -172,7 +172,7 @@ export default function Formularios({ embedded = false, isExpanded = false }: Fo
       setTemplatesPanelTab(tab);
       setIsManagingTemplates(true);
       if (tab === 'comunitigas') {
-        void refreshTemplates();
+        void refreshTemplates(true);
       }
     }
   };

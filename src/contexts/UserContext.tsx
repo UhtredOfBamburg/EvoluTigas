@@ -320,25 +320,35 @@ export function UserProvider({ children }: { children: React.ReactNode }) {
 
     if (!sharedKeyFetchedRef.current) {
       sharedKeyFetchedRef.current = true;
-      getDoc(doc(db, 'formTemplates', 'system_shared_ai_config'))
-        .then((docSnap) => {
-          if (cancelled || !docSnap.exists()) return;
-          const cfg = docSnap.data() as { geminiKey?: string } | undefined;
-          if (cfg && typeof cfg.geminiKey === 'string') {
-            const clean = cfg.geminiKey.trim();
+      let lastSharedKeyTs = 0;
+      try {
+        lastSharedKeyTs = Number(localStorage.getItem('evolutigas_shared_key_sync_ts') || '0');
+      } catch {}
+      if (!currentUser?.id || Date.now() - lastSharedKeyTs >= 4 * 60 * 60 * 1000) {
+        getDoc(doc(db, 'formTemplates', 'system_shared_ai_config'))
+          .then((docSnap) => {
+            if (cancelled) return;
             try {
-              if (clean) {
-                localStorage.setItem(SHARED_BUILTIN_KEY_STORAGE, clean);
-              } else {
-                localStorage.removeItem(SHARED_BUILTIN_KEY_STORAGE);
-              }
+              localStorage.setItem('evolutigas_shared_key_sync_ts', String(Date.now()));
             } catch {}
-            setSharedBuiltinKey(clean || getBuiltinGeminiApiKey());
-          }
-        })
-        .catch((err) => {
-          if (!cancelled && isFirestoreQuotaError(err)) setFirestoreQuotaError(true);
-        });
+            if (!docSnap.exists()) return;
+            const cfg = docSnap.data() as { geminiKey?: string } | undefined;
+            if (cfg && typeof cfg.geminiKey === 'string') {
+              const clean = cfg.geminiKey.trim();
+              try {
+                if (clean) {
+                  localStorage.setItem(SHARED_BUILTIN_KEY_STORAGE, clean);
+                } else {
+                  localStorage.removeItem(SHARED_BUILTIN_KEY_STORAGE);
+                }
+              } catch {}
+              setSharedBuiltinKey(clean || getBuiltinGeminiApiKey());
+            }
+          })
+          .catch((err) => {
+            if (!cancelled && isFirestoreQuotaError(err)) setFirestoreQuotaError(true);
+          });
+      }
     }
 
     if (currentUser?.id) {
@@ -477,53 +487,62 @@ export function UserProvider({ children }: { children: React.ReactNode }) {
     }
 
     if (!skipInitialFetch) {
-      (async () => {
-        try {
-          const snap = await getDoc(doc(db, 'formTemplates', `user_profile__${uid}`));
-          const cloudData = snap.exists() ? (snap.data() as AppUser) : undefined;
-          const mergedAi = mergeAiConnections(cloudData?.aiConnections, currentUser.aiConnections);
+      const profileSyncKey = `evolutigas_profile_cloud_sync_ts__${uid}`;
+      let lastProfileSyncTs = 0;
+      try {
+        lastProfileSyncTs = Number(localStorage.getItem(profileSyncKey) || '0');
+      } catch {}
 
-          const syncedUser: AppUser = {
-            ...currentUser,
-            ...(cloudData || {}),
-            id: uid,
-            name: cloudData?.name || currentUser.name,
-            aiConnections: mergedAi,
-          };
-
-          setCurrentUser(syncedUser);
+      if (Date.now() - lastProfileSyncTs >= 4 * 60 * 60 * 1000) {
+        (async () => {
           try {
-            localStorage.setItem(CURRENT_USER_KEY, JSON.stringify(syncedUser));
-          } catch {}
-          const reg = loadLocalRegistry();
-          reg[uid] = syncedUser;
-          saveLocalRegistry(reg);
+            const snap = await getDoc(doc(db, 'formTemplates', `user_profile__${uid}`));
+            const cloudData = snap.exists() ? (snap.data() as AppUser) : undefined;
+            const mergedAi = mergeAiConnections(cloudData?.aiConnections, currentUser.aiConnections);
 
-          const safeCloudProfile = stripUndefined({
-            id: syncedUser.id,
-            name: syncedUser.name,
-            hasPassword: Boolean(syncedUser.hasPassword),
-            ...(syncedUser.passwordHash ? { passwordHash: syncedUser.passwordHash } : {}),
-            createdAt: syncedUser.createdAt || new Date().toISOString(),
-            aiConnections: mergedAi,
-          });
-          const needsCloudProfileWrite =
-            !cloudData ||
-            cloudData.name !== safeCloudProfile.name ||
-            Boolean(cloudData.hasPassword) !== Boolean(safeCloudProfile.hasPassword) ||
-            (cloudData.passwordHash || '') !== (safeCloudProfile.passwordHash || '') ||
-            JSON.stringify(normalizeAiConnections(cloudData.aiConnections)) !==
-              JSON.stringify(safeCloudProfile.aiConnections);
+            const syncedUser: AppUser = {
+              ...currentUser,
+              ...(cloudData || {}),
+              id: uid,
+              name: cloudData?.name || currentUser.name,
+              aiConnections: mergedAi,
+            };
 
-          if (needsCloudProfileWrite) {
-            await setDoc(doc(db, 'formTemplates', `user_profile__${uid}`), safeCloudProfile, {
-              merge: true,
+            setCurrentUser(syncedUser);
+            try {
+              localStorage.setItem(CURRENT_USER_KEY, JSON.stringify(syncedUser));
+              localStorage.setItem(profileSyncKey, String(Date.now()));
+            } catch {}
+            const reg = loadLocalRegistry();
+            reg[uid] = syncedUser;
+            saveLocalRegistry(reg);
+
+            const safeCloudProfile = stripUndefined({
+              id: syncedUser.id,
+              name: syncedUser.name,
+              hasPassword: Boolean(syncedUser.hasPassword),
+              ...(syncedUser.passwordHash ? { passwordHash: syncedUser.passwordHash } : {}),
+              createdAt: syncedUser.createdAt || new Date().toISOString(),
+              aiConnections: mergedAi,
             });
+            const needsCloudProfileWrite =
+              !cloudData ||
+              cloudData.name !== safeCloudProfile.name ||
+              Boolean(cloudData.hasPassword) !== Boolean(safeCloudProfile.hasPassword) ||
+              (cloudData.passwordHash || '') !== (safeCloudProfile.passwordHash || '') ||
+              JSON.stringify(normalizeAiConnections(cloudData.aiConnections)) !==
+                JSON.stringify(safeCloudProfile.aiConnections);
+
+            if (needsCloudProfileWrite) {
+              await setDoc(doc(db, 'formTemplates', `user_profile__${uid}`), safeCloudProfile, {
+                merge: true,
+              });
+            }
+          } catch (err) {
+            if (isFirestoreQuotaError(err)) setFirestoreQuotaError(true);
           }
-        } catch (err) {
-          if (isFirestoreQuotaError(err)) setFirestoreQuotaError(true);
-        }
-      })();
+        })();
+      }
 
       migrateLegacyDataToFirstUser(uid);
       syncAllLocalWorkspaceWithCloud(uid).then((res) => {

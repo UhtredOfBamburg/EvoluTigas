@@ -315,6 +315,22 @@ export function FormTemplatesProvider({ children }: { children: React.ReactNode 
     if (!force && lastFetchedUidRef.current === uid && now - lastCloudFetchTsRef.current < 30_000) {
       return;
     }
+    if (force && lastFetchedUidRef.current === uid && now - lastCloudFetchTsRef.current < 10_000) {
+      return;
+    }
+
+    const syncTsKey = `evolutigas_tpl_cloud_sync_ts__${uid}`;
+    let lastSavedSyncTs = 0;
+    try {
+      lastSavedSyncTs = Number(localStorage.getItem(syncTsKey) || '0');
+    } catch {}
+    const localFallbackList = loadLocalTemplates(uid);
+    if (!force && localFallbackList.length > 0 && now - lastSavedSyncTs < 4 * 60 * 60 * 1000) {
+      lastFetchedUidRef.current = uid;
+      lastCloudFetchTsRef.current = now;
+      return;
+    }
+
     lastFetchedUidRef.current = uid;
     lastCloudFetchTsRef.current = now;
 
@@ -373,7 +389,6 @@ export function FormTemplatesProvider({ children }: { children: React.ReactNode 
       ingestSnap(ownSnap);
 
       const allRawDocs = Array.from(docMap.values());
-      const localFallbackList = loadLocalTemplates(uid);
       const localCommList = loadLocalCommunityTemplates();
 
       // Hydrate multi-chunk PDFs ONLY for active official or this user's personal templates (skip unused community PDFs until added)
@@ -554,6 +569,10 @@ export function FormTemplatesProvider({ children }: { children: React.ReactNode 
         setCommunityTemplates(commList);
         saveLocalCommunityTemplates(commList);
       }
+
+      try {
+        localStorage.setItem(syncTsKey, String(Date.now()));
+      } catch {}
     } catch (error) {
       console.warn('Firestore fetch fallback to localStorage:', error);
       lastFetchedUidRef.current = null;
