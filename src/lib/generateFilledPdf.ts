@@ -3,7 +3,7 @@ import type { jsPDF as JsPDFType } from 'jspdf';
 import type { FormField, FormTemplate, MedicationItem } from '@/types/formTemplate';
 import { isAihTemplate, normalizeAihTemplate } from '@/lib/aihFieldsLayout';
 
-const CHECKED_VALUES = new Set(['true', 'sim', 'on', '1', 'x', 'yes', 'marcado']);
+export const CHECKED_VALUES = new Set(['true', 'sim', 'on', '1', 'x', 'yes', 'marcado']);
 
 export interface CanonicalFieldGroup {
   key: string;
@@ -405,10 +405,10 @@ export function sanitizeWinAnsi(str: string): string {
     .replace(/[^\x0A\x0D\x20-\x7E\xA0-\xFF]/g, '');
 }
 
-const A4_PORTRAIT_W = 595.28;
-const A4_PORTRAIT_H = 841.89;
-const A4_LANDSCAPE_W = 841.89;
-const A4_LANDSCAPE_H = 595.28;
+export const A4_PORTRAIT_W = 595.28;
+export const A4_PORTRAIT_H = 841.89;
+export const A4_LANDSCAPE_W = 841.89;
+export const A4_LANDSCAPE_H = 595.28;
 
 /** Normalizes near-A4 page MediaBox & CropBox to standard A4 points for strict hospital printers. */
 function normalizeA4PageBox(page: PDFPage) {
@@ -586,6 +586,250 @@ export interface GeneratePdfOptions {
   fieldAlignments?: Record<string, VerticalAlignMode>;
   globalFontSize?: number;
   halfSheetMode?: HalfSheetLayoutMode;
+}
+
+export interface BasePageLayout {
+  pageIndex: number;
+  sourcePageIndex: number;
+  pageW: number;
+  pageH: number;
+  transformPortraitToHalf?: {
+    offsetX: number;
+    offsetYFromTop: number;
+    drawW: number;
+    drawH: number;
+    srcW: number;
+    srcH: number;
+    scale: number;
+  };
+  clipLeftHalfLandscape?: {
+    srcW: number;
+    srcH: number;
+    outHalfW: number;
+    outW: number;
+    outH: number;
+  };
+}
+
+export function resolveMirroredFormData(
+  rawTemplate: FormTemplate,
+  values: Record<string, string>,
+  opts?: GeneratePdfOptions
+) {
+  const template = normalizeAihTemplate(ensureReceitaDateField(rawTemplate));
+  const halfSheetMode: HalfSheetLayoutMode = opts?.halfSheetMode || 'half_blank_form';
+  const useHalfSheet =
+    isHalfSheetSingleViaTemplate(template) && halfSheetMode !== 'full_original';
+
+  const mirroredValues: Record<string, string> = { ...values };
+  const mirroredFontSizes: Record<string, number> = { ...(opts?.fieldFontSizes || {}) };
+  const mirroredAlignments: Record<string, VerticalAlignMode> = { ...(opts?.fieldAlignments || {}) };
+  const groups = groupMirroredFields(template.fields, template);
+
+  for (const group of groups) {
+    if (group.fields.length <= 1) continue;
+    const populatedField = group.fields.find(
+      (f) => mirroredValues[f.id] !== undefined && mirroredValues[f.id] !== ''
+    );
+    if (populatedField) {
+      const val = mirroredValues[populatedField.id];
+      for (const f of group.fields) {
+        if (!mirroredValues[f.id]) {
+          mirroredValues[f.id] = val;
+        }
+      }
+    }
+    const primarySize = mirroredFontSizes[group.primaryField.id];
+    if (primarySize !== undefined) {
+      for (const f of group.fields) {
+        if (mirroredFontSizes[f.id] === undefined) {
+          mirroredFontSizes[f.id] = primarySize;
+        }
+      }
+    }
+    const primaryAlign = mirroredAlignments[group.primaryField.id];
+    if (primaryAlign !== undefined) {
+      for (const f of group.fields) {
+        if (mirroredAlignments[f.id] === undefined) {
+          mirroredAlignments[f.id] = primaryAlign;
+        }
+      }
+    }
+  }
+
+  return {
+    template,
+    halfSheetMode,
+    useHalfSheet,
+    mirroredValues,
+    mirroredFontSizes,
+    mirroredAlignments,
+  };
+}
+
+const BASE_TEMPLATE_CACHE = new Map<
+  string,
+  { bytes: Uint8Array; cacheKey: string; pageLayouts: BasePageLayout[] }
+>();
+
+/**
+ * Generates and caches the blank background PDF sheet arranged in its final display layout
+ * (including Half-Sheet cut formatting when enabled), allowing 0ms live text overlay on top.
+ */
+export async function generateBaseTemplatePdf(
+  rawTemplate: FormTemplate,
+  halfSheetModeInput: HalfSheetLayoutMode = 'half_blank_form'
+): Promise<{ bytes: Uint8Array; cacheKey: string; pageLayouts: BasePageLayout[] }> {
+  const template = normalizeAihTemplate(ensureReceitaDateField(rawTemplate));
+  const halfSheetMode: HalfSheetLayoutMode = halfSheetModeInput || 'half_blank_form';
+  const useHalfSheet =
+    isHalfSheetSingleViaTemplate(template) && halfSheetMode !== 'full_original';
+  const cacheKey = `${template.id}::${halfSheetMode}::${template.pdfBase64.length}:${template.pdfBase64.slice(-24)}`;
+
+  const cached = BASE_TEMPLATE_CACHE.get(cacheKey);
+  if (cached) return cached;
+
+  const origPdfBytes = base64ToBytes(template.pdfBase64);
+
+  if (!useHalfSheet) {
+    const srcDoc = await PDFDocument.load(origPdfBytes);
+    const srcPages = srcDoc.getPages();
+    const pageLayouts: BasePageLayout[] = srcPages.map((p, idx) => {
+      const { width, height } = p.getSize();
+      const pageW =
+        Math.abs(width - A4_PORTRAIT_W) <= 3 && Math.abs(height - A4_PORTRAIT_H) <= 3
+          ? A4_PORTRAIT_W
+          : Math.abs(width - A4_LANDSCAPE_W) <= 3 && Math.abs(height - A4_LANDSCAPE_H) <= 3
+          ? A4_LANDSCAPE_W
+          : width;
+      const pageH =
+        Math.abs(width - A4_PORTRAIT_W) <= 3 && Math.abs(height - A4_PORTRAIT_H) <= 3
+          ? A4_PORTRAIT_H
+          : Math.abs(width - A4_LANDSCAPE_W) <= 3 && Math.abs(height - A4_LANDSCAPE_H) <= 3
+          ? A4_LANDSCAPE_H
+          : height;
+      return { pageIndex: idx, sourcePageIndex: idx, pageW, pageH };
+    });
+
+    const entry = { bytes: origPdfBytes, cacheKey, pageLayouts };
+    if (BASE_TEMPLATE_CACHE.size >= 16) {
+      const oldest = BASE_TEMPLATE_CACHE.keys().next().value;
+      if (oldest) BASE_TEMPLATE_CACHE.delete(oldest);
+    }
+    BASE_TEMPLATE_CACHE.set(cacheKey, entry);
+    return entry;
+  }
+
+  const blankSourceDoc = await PDFDocument.load(origPdfBytes);
+  const outDoc = await PDFDocument.create();
+  const blankPages = blankSourceDoc.getPages();
+  const pageLayouts: BasePageLayout[] = [];
+
+  const drawCenterCutLine = (targetPage: PDFPage, x: number, pageHeight: number) => {
+    for (let y = 14; y < pageHeight - 14; y += 8) {
+      targetPage.drawLine({
+        start: { x, y },
+        end: { x, y: Math.min(y + 4, pageHeight - 14) },
+        thickness: 0.6,
+        color: rgb(0.7, 0.73, 0.77),
+      });
+    }
+  };
+
+  for (let i = 0; i < blankPages.length; i++) {
+    const blankPage = blankPages[i];
+    const { width: srcW, height: srcH } = blankPage.getSize();
+
+    if (srcH >= srcW) {
+      const halfW = A4_LANDSCAPE_W / 2;
+      const outPage = outDoc.addPage([A4_LANDSCAPE_W, A4_LANDSCAPE_H]);
+      normalizeA4PageBox(outPage);
+
+      const scale = Math.min(halfW / srcW, A4_LANDSCAPE_H / srcH);
+      const drawW = srcW * scale;
+      const drawH = srcH * scale;
+      const offsetX = (halfW - drawW) / 2;
+      const offsetY = (A4_LANDSCAPE_H - drawH) / 2;
+
+      const embeddedLeft = await outDoc.embedPage(blankPage);
+      outPage.drawPage(embeddedLeft, { x: offsetX, y: offsetY, width: drawW, height: drawH });
+      if (halfSheetMode === 'half_blank_form') {
+        outPage.drawPage(embeddedLeft, {
+          x: halfW + offsetX,
+          y: offsetY,
+          width: drawW,
+          height: drawH,
+        });
+      }
+      drawCenterCutLine(outPage, halfW, A4_LANDSCAPE_H);
+
+      pageLayouts.push({
+        pageIndex: i,
+        sourcePageIndex: i,
+        pageW: A4_LANDSCAPE_W,
+        pageH: A4_LANDSCAPE_H,
+        transformPortraitToHalf: {
+          offsetX,
+          offsetYFromTop: A4_LANDSCAPE_H - offsetY - drawH,
+          drawW,
+          drawH,
+          srcW,
+          srcH,
+          scale,
+        },
+      });
+    } else {
+      const srcHalfW = srcW / 2;
+      const outW = Math.abs(srcW - A4_LANDSCAPE_W) <= 3 ? A4_LANDSCAPE_W : srcW;
+      const outH = Math.abs(srcH - A4_LANDSCAPE_H) <= 3 ? A4_LANDSCAPE_H : srcH;
+      const outHalfW = outW / 2;
+      const outPage = outDoc.addPage([outW, outH]);
+      normalizeA4PageBox(outPage);
+
+      const embeddedBlankLeft = await outDoc.embedPage(blankPage, {
+        left: 0,
+        bottom: 0,
+        right: srcHalfW,
+        top: srcH,
+      });
+      outPage.drawPage(embeddedBlankLeft, { x: 0, y: 0, width: outHalfW, height: outH });
+      if (halfSheetMode === 'half_blank_form') {
+        outPage.drawPage(embeddedBlankLeft, {
+          x: outHalfW,
+          y: 0,
+          width: outHalfW,
+          height: outH,
+        });
+      }
+      drawCenterCutLine(outPage, outHalfW, outH);
+
+      pageLayouts.push({
+        pageIndex: i,
+        sourcePageIndex: i,
+        pageW: outW,
+        pageH: outH,
+        clipLeftHalfLandscape: {
+          srcW,
+          srcH,
+          outHalfW,
+          outW,
+          outH,
+        },
+      });
+    }
+  }
+
+  const outBytes = await outDoc.save({
+    useObjectStreams: false,
+    updateFieldAppearances: false,
+  });
+  const entry = { bytes: outBytes, cacheKey, pageLayouts };
+  if (BASE_TEMPLATE_CACHE.size >= 16) {
+    const oldest = BASE_TEMPLATE_CACHE.keys().next().value;
+    if (oldest) BASE_TEMPLATE_CACHE.delete(oldest);
+  }
+  BASE_TEMPLATE_CACHE.set(cacheKey, entry);
+  return entry;
 }
 
 /**

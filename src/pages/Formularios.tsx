@@ -39,6 +39,7 @@ import { useToast } from '@/hooks/useToast';
 import { copyToClipboard } from '@/lib/utils';
 import {
   generateFilledPdf,
+  generateBaseTemplatePdf,
   downloadPdfBytes,
   formatMedicationsToText,
   formatDateBr,
@@ -51,6 +52,7 @@ import {
   isControleEspecialTemplate,
   isExamFormTemplate,
   ensureReceitaDateField,
+  type BasePageLayout,
   type VerticalAlignMode,
   type HalfSheetLayoutMode,
 } from '@/lib/generateFilledPdf';
@@ -215,6 +217,11 @@ export default function Formularios({ embedded = false, isExpanded = false }: Fo
 
   // Live PDF preview state
   const [pdfBytes, setPdfBytes] = useState<Uint8Array | null>(null);
+  const [basePdfState, setBasePdfState] = useState<{
+    bytes: Uint8Array;
+    cacheKey: string;
+    pageLayouts: BasePageLayout[];
+  } | null>(null);
   const [isGeneratingPdf, setIsGeneratingPdf] = useState<boolean>(false);
   const [copiedText, setCopiedText] = useState<boolean>(false);
   const [halfSheetMode, setHalfSheetMode] = useState<HalfSheetLayoutMode>(() => {
@@ -538,15 +545,63 @@ export default function Formularios({ embedded = false, isExpanded = false }: Fo
     });
   }, [activeTemplate?.id, templateValues.nome, templateValues.dias, templateValues.cid]);
 
-  // Real-time PDF generation into live viewer (cancela renders antigos + debounce adaptativo)
-  const lastRenderedTplIdRef = useRef<string>('');
+  // 1. Prepara e cacheia folha base em branco instantaneamente ao trocar de molde / modo Meia Folha (0ms ao digitar!)
+  useEffect(() => {
+    if (!activeTemplate) {
+      setBasePdfState(null);
+      return;
+    }
+    let cancelled = false;
+    generateBaseTemplatePdf(activeTemplate, halfSheetMode)
+      .then((res) => {
+        if (!cancelled) setBasePdfState(res);
+      })
+      .catch((err) => {
+        if (!cancelled) console.error('Error generating base template PDF:', err);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeTemplate, halfSheetMode]);
+
+  // 2. Mantém pdfBytes vetorial atualizado em background lento para Ctrl+P / downloads sem travar a digitação
+  const syncedPdfSigRef = useRef<string>('');
+  const latestPdfBuildRef = useRef<{
+    sig: string;
+    template: FormTemplate | null;
+    values: Record<string, string>;
+    fieldFontSizes: Record<string, number>;
+    fieldAlignments: Record<string, VerticalAlignMode>;
+    halfSheetMode: HalfSheetLayoutMode;
+  }>({
+    sig: '',
+    template: null,
+    values: {},
+    fieldFontSizes: {},
+    fieldAlignments: {},
+    halfSheetMode: 'half_blank_form',
+  });
+
+  const currentRenderSig = activeTemplate
+    ? JSON.stringify([activeTemplate.id, halfSheetMode, templateValues, fieldFontSizes, fieldAlignments])
+    : '';
+  latestPdfBuildRef.current = {
+    sig: currentRenderSig,
+    template: activeTemplate,
+    values: templateValues,
+    fieldFontSizes,
+    fieldAlignments,
+    halfSheetMode,
+  };
+
   useEffect(() => {
     if (!activeTemplate) return;
     let cancelled = false;
-    const isTemplateSwitch = lastRenderedTplIdRef.current !== activeTemplate.id;
-    const delayMs = isTemplateSwitch ? 35 : 320;
+    const isInitialForTemplate = syncedPdfSigRef.current === '';
+    const delayMs = isInitialForTemplate ? 120 : 1100;
 
     const timer = setTimeout(() => {
+      const targetSig = latestPdfBuildRef.current.sig;
       generateFilledPdf(activeTemplate, templateValues, {
         fieldFontSizes,
         fieldAlignments,
@@ -554,7 +609,7 @@ export default function Formularios({ embedded = false, isExpanded = false }: Fo
       })
         .then((bytes) => {
           if (!cancelled) {
-            lastRenderedTplIdRef.current = activeTemplate.id;
+            syncedPdfSigRef.current = targetSig;
             setPdfBytes(bytes);
           }
         })
@@ -570,6 +625,22 @@ export default function Formularios({ embedded = false, isExpanded = false }: Fo
       clearTimeout(timer);
     };
   }, [activeTemplate, templateValues, fieldFontSizes, fieldAlignments, halfSheetMode]);
+
+  const ensureLatestPdfBytes = React.useCallback(async (): Promise<Uint8Array | null> => {
+    const snap = latestPdfBuildRef.current;
+    if (!snap.template) return null;
+    if (pdfBytes && syncedPdfSigRef.current === snap.sig) {
+      return pdfBytes;
+    }
+    const bytes = await generateFilledPdf(snap.template, snap.values, {
+      fieldFontSizes: snap.fieldFontSizes,
+      fieldAlignments: snap.fieldAlignments,
+      halfSheetMode: snap.halfSheetMode,
+    });
+    syncedPdfSigRef.current = snap.sig;
+    setPdfBytes(bytes);
+    return bytes;
+  }, [pdfBytes]);
 
   // Group fields across 1ª Via and 2ª Via so the user fills each field only once
   const fieldGroups = React.useMemo(
@@ -862,11 +933,8 @@ export default function Formularios({ embedded = false, isExpanded = false }: Fo
     if (!activeTemplate) return;
     setIsGeneratingPdf(true);
     try {
-      const bytes = await generateFilledPdf(activeTemplate, templateValues, {
-        fieldFontSizes,
-        fieldAlignments,
-        halfSheetMode,
-      });
+      const bytes = await ensureLatestPdfBytes();
+      if (!bytes) return;
       const patientLabel = templateValues.nome ? ` - ${templateValues.nome.slice(0, 30)}` : '';
       downloadPdfBytes(bytes, `${activeTemplate.name}${patientLabel}.pdf`);
       toast('PDF baixado com sucesso!', 'success');
@@ -2460,7 +2528,7 @@ export default function Formularios({ embedded = false, isExpanded = false }: Fo
                   size="sm"
                   variant="outline"
                   onClick={() => printTriggerRef.current?.()}
-                  disabled={!pdfBytes || !activeTemplate}
+                  disabled={!activeTemplate || (!pdfBytes && !basePdfState)}
                   className="h-7 sm:h-8 text-[11px] sm:text-xs border-teal-200 text-teal-800 hover:bg-teal-50 font-semibold px-2.5"
                   title="Imprimir documento diretamente"
                 >
@@ -2535,6 +2603,21 @@ export default function Formularios({ embedded = false, isExpanded = false }: Fo
             <div className="flex-1 min-h-0 rounded-xl overflow-hidden bg-slate-800 border border-slate-700 relative">
               <PdfLiveViewer
                 pdfBytes={pdfBytes}
+                basePdfBytes={basePdfState?.bytes}
+                baseCacheKey={basePdfState?.cacheKey}
+                pageLayouts={basePdfState?.pageLayouts}
+                liveOverlay={
+                  activeTemplate
+                    ? {
+                        template: activeTemplate,
+                        values: templateValues,
+                        fieldFontSizes,
+                        fieldAlignments,
+                        halfSheetMode,
+                      }
+                    : null
+                }
+                onEnsurePdfBytes={ensureLatestPdfBytes}
                 title={`${activeTemplate?.name || 'Documento'}.pdf`}
                 onDownload={handleDownloadPdf}
                 printTriggerRef={printTriggerRef}

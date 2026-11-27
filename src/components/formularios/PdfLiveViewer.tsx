@@ -17,7 +17,9 @@ import {
   shareOrDownloadPdfBytes,
   generateHospitalCompatiblePdf,
   downloadPdfBytes,
+  type BasePageLayout,
 } from '@/lib/generateFilledPdf';
+import { LivePdfOverlay, type LiveOverlayPayload } from '@/components/formularios/LivePdfOverlay';
 
 function escapeHtml(text: string): string {
   return String(text || '')
@@ -30,6 +32,11 @@ function escapeHtml(text: string): string {
 
 interface PdfLiveViewerProps {
   pdfBytes: Uint8Array | null;
+  basePdfBytes?: Uint8Array | null;
+  baseCacheKey?: string;
+  pageLayouts?: BasePageLayout[];
+  liveOverlay?: LiveOverlayPayload | null;
+  onEnsurePdfBytes?: () => Promise<Uint8Array | null>;
   title?: string;
   onDownload?: () => void;
   printTriggerRef?: React.MutableRefObject<(() => void) | null>;
@@ -41,6 +48,55 @@ interface PageImage {
   dataUrl: string;
   width: number;
   height: number;
+}
+
+const RENDERED_BASE_CACHE = new Map<string, PageImage[]>();
+
+async function renderPdfPagesToImages(
+  bytes: Uint8Array,
+  rotation: number,
+  desiredScale: number,
+  jpegQuality: number
+): Promise<PageImage[]> {
+  let loadingTask: any = null;
+  try {
+    loadingTask = openPdfDocumentBytes(bytes);
+    const pdf = await loadingTask.promise;
+    const renderedPages: PageImage[] = [];
+
+    for (let i = 1; i <= pdf.numPages; i++) {
+      const page = await pdf.getPage(i);
+      const unscaled = page.getViewport({ scale: 1, rotation });
+      const targetScale = getSafeCanvasScale(unscaled.width, unscaled.height, desiredScale);
+      const viewport = page.getViewport({ scale: targetScale, rotation });
+
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.floor(viewport.width);
+      canvas.height = Math.floor(viewport.height);
+      const ctx = canvas.getContext('2d');
+      if (!ctx) continue;
+
+      ctx.fillStyle = '#FFFFFF';
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+      await page.render({ canvasContext: ctx, viewport, canvas } as any).promise;
+      const dataUrl = canvas.toDataURL('image/jpeg', jpegQuality);
+      canvas.width = 0;
+      canvas.height = 0;
+
+      renderedPages.push({
+        pageNumber: i,
+        dataUrl,
+        width: unscaled.width,
+        height: unscaled.height,
+      });
+    }
+    return renderedPages;
+  } finally {
+    if (loadingTask) {
+      loadingTask.destroy().catch(() => {});
+    }
+  }
 }
 
 function waitForImagesDecoded(imgs: HTMLImageElement[]): Promise<void> {
@@ -76,12 +132,18 @@ function waitForImagesDecoded(imgs: HTMLImageElement[]): Promise<void> {
  */
 export function PdfLiveViewer({
   pdfBytes,
+  basePdfBytes,
+  baseCacheKey,
+  pageLayouts,
+  liveOverlay,
+  onEnsurePdfBytes,
   title = 'Documento.pdf',
   onDownload,
   printTriggerRef,
   compact = false,
 }: PdfLiveViewerProps) {
   const [pages, setPages] = useState<PageImage[]>([]);
+  const [basePages, setBasePages] = useState<PageImage[]>([]);
   const [isRendering, setIsRendering] = useState(false);
   const [isPreparingPrint, setIsPreparingPrint] = useState(false);
   const [isGeneratingHospitalPdf, setIsGeneratingHospitalPdf] = useState(false);
@@ -93,86 +155,94 @@ export function PdfLiveViewer({
   const printPortalRef = useRef<HTMLDivElement>(null);
   const isIOS = isIOSDevice();
 
+  const useInstantOverlayMode = Boolean(liveOverlay && rotation === 0 && basePdfBytes);
+
+  // 1. Render blank base sheet ONCE per template + halfSheetMode (cached in memory -> 0ms switch!)
+  useEffect(() => {
+    if (!basePdfBytes || basePdfBytes.length === 0 || !useInstantOverlayMode) return;
+    const scaleKey = compact ? 'c' : 'f';
+    const fullCacheKey = baseCacheKey ? `${baseCacheKey}::r${rotation}::${scaleKey}` : '';
+    if (fullCacheKey) {
+      const cached = RENDERED_BASE_CACHE.get(fullCacheKey);
+      if (cached) {
+        setBasePages(cached);
+        setRenderError(null);
+        return;
+      }
+    }
+
+    let cancelled = false;
+    setIsRendering(true);
+    setRenderError(null);
+
+    const desiredScale = compact ? (isIOS ? 1.4 : 1.65) : isIOS ? 1.65 : 2.1;
+    renderPdfPagesToImages(basePdfBytes, rotation, desiredScale, compact ? 0.88 : 0.92)
+      .then((rendered) => {
+        if (cancelled) return;
+        if (fullCacheKey) {
+          if (RENDERED_BASE_CACHE.size >= 20) {
+            const oldest = RENDERED_BASE_CACHE.keys().next().value;
+            if (oldest) RENDERED_BASE_CACHE.delete(oldest);
+          }
+          RENDERED_BASE_CACHE.set(fullCacheKey, rendered);
+        }
+        setBasePages(rendered);
+      })
+      .catch((err: any) => {
+        if (!cancelled && err?.name !== 'RenderingCancelledException') {
+          console.error('Error rendering base PDF sheet:', err);
+          setRenderError('Não foi possível renderizar a folha base.');
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setIsRendering(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [basePdfBytes, baseCacheKey, rotation, isIOS, compact, useInstantOverlayMode]);
+
+  // 2. Render filled PDF bytes (used directly when overlay is off/rotated AND keeps #pdf-print-portal ready in background)
   useEffect(() => {
     if (!pdfBytes || pdfBytes.length === 0) return;
 
     let cancelled = false;
-    let loadingTask: any = null;
-    setIsRendering(true);
-    setRenderError(null);
+    if (!useInstantOverlayMode) {
+      setIsRendering(true);
+      setRenderError(null);
+    }
 
-    (async () => {
-      try {
-        loadingTask = openPdfDocumentBytes(pdfBytes);
-        const pdf = await loadingTask.promise;
-        const renderedPages: PageImage[] = [];
-
-        for (let i = 1; i <= pdf.numPages; i++) {
-          if (cancelled) return;
-          const page = await pdf.getPage(i);
-          if (cancelled) return;
-
-          const unscaled = page.getViewport({ scale: 1, rotation });
-          const desiredScale = compact ? (isIOS ? 1.4 : 1.65) : isIOS ? 1.65 : 2.1;
-          const targetScale = getSafeCanvasScale(unscaled.width, unscaled.height, desiredScale);
-          const viewport = page.getViewport({ scale: targetScale, rotation });
-
-          const canvas = document.createElement('canvas');
-          canvas.width = Math.floor(viewport.width);
-          canvas.height = Math.floor(viewport.height);
-          const ctx = canvas.getContext('2d');
-          if (!ctx) continue;
-
-          ctx.fillStyle = '#FFFFFF';
-          ctx.fillRect(0, 0, canvas.width, canvas.height);
-
-          await page.render({ canvasContext: ctx, viewport, canvas } as any).promise;
-          if (cancelled) {
-            canvas.width = 0;
-            canvas.height = 0;
-            return;
-          }
-
-          const dataUrl = canvas.toDataURL('image/jpeg', compact ? 0.88 : 0.92);
-          // Free iOS WebKit canvas backing memory immediately
-          canvas.width = 0;
-          canvas.height = 0;
-
-          renderedPages.push({
-            pageNumber: i,
-            dataUrl,
-            width: unscaled.width,
-            height: unscaled.height,
-          });
+    const desiredScale = compact ? (isIOS ? 1.4 : 1.65) : isIOS ? 1.65 : 2.1;
+    renderPdfPagesToImages(pdfBytes, rotation, desiredScale, compact ? 0.88 : 0.92)
+      .then((renderedPages) => {
+        if (cancelled) return;
+        setPages(renderedPages);
+        if (currentPage > renderedPages.length) {
+          setCurrentPage(1);
         }
-
-        if (!cancelled) {
-          setPages(renderedPages);
-          if (currentPage > renderedPages.length) {
-            setCurrentPage(1);
-          }
-        }
-      } catch (err: any) {
+      })
+      .catch((err: any) => {
         if (
           !cancelled &&
+          !useInstantOverlayMode &&
           err?.name !== 'RenderingCancelledException' &&
           !String(err?.message || '').includes('Worker was destroyed')
         ) {
           console.error('Error rendering live PDF bytes:', err);
           setRenderError('Não foi possível renderizar a prévia na tela.');
         }
-      } finally {
-        if (!cancelled) setIsRendering(false);
-      }
-    })();
+      })
+      .finally(() => {
+        if (!cancelled && !useInstantOverlayMode) setIsRendering(false);
+      });
 
     return () => {
       cancelled = true;
-      if (loadingTask) {
-        loadingTask.destroy().catch(() => {});
-      }
     };
-  }, [pdfBytes, rotation, isIOS, compact]);
+  }, [pdfBytes, rotation, isIOS, compact, useInstantOverlayMode]);
+
+  const displayedPages = useInstantOverlayMode && basePages.length > 0 ? basePages : pages;
 
   // Keep body print portal class and @page orientation synchronized so both direct button print and Ctrl+P work
   useEffect(() => {
@@ -196,20 +266,33 @@ export function PdfLiveViewer({
   }, [pages]);
 
   const handlePrint = useCallback(async () => {
-    if (pages.length === 0) {
-      onDownload?.();
-      return;
-    }
-
     setIsPreparingPrint(true);
     try {
+      let pagesToPrint = pages;
+      if (onEnsurePdfBytes) {
+        const latestBytes = await onEnsurePdfBytes();
+        if (latestBytes && latestBytes.length > 0 && latestBytes !== pdfBytes) {
+          pagesToPrint = await renderPdfPagesToImages(latestBytes, rotation, isIOS ? 1.65 : 2.1, 0.94);
+          setPages(pagesToPrint);
+        } else if (pagesToPrint.length === 0 && latestBytes) {
+          pagesToPrint = await renderPdfPagesToImages(latestBytes, rotation, isIOS ? 1.65 : 2.1, 0.94);
+          setPages(pagesToPrint);
+        }
+      }
+
+      if (pagesToPrint.length === 0) {
+        setIsPreparingPrint(false);
+        onDownload?.();
+        return;
+      }
+
       // Ensure portal images in parent document are decoded too (for Safari/iOS or parent window fallback)
       if (printPortalRef.current) {
         const portalImgs = Array.from(printPortalRef.current.querySelectorAll('img'));
         await waitForImagesDecoded(portalImgs);
       }
 
-      const isLandscape = pages[0].width > pages[0].height;
+      const isLandscape = pagesToPrint[0].width > pagesToPrint[0].height;
       const existingFrame = document.getElementById('pdf-print-iframe');
       if (existingFrame) existingFrame.remove();
 
@@ -230,7 +313,7 @@ export function PdfLiveViewer({
 
       const pageWmm = isLandscape ? '297mm' : '210mm';
       const pageHmm = isLandscape ? '209.5mm' : '296.5mm';
-      const imgsHtml = pages
+      const imgsHtml = pagesToPrint
         .map(
           (p) =>
             `<div class="print-page">
@@ -331,7 +414,7 @@ export function PdfLiveViewer({
     } catch {
       onDownload?.();
     }
-  }, [pages, title, onDownload]);
+  }, [pages, pdfBytes, rotation, isIOS, onEnsurePdfBytes, title, onDownload]);
 
   useEffect(() => {
     if (printTriggerRef) {
@@ -339,9 +422,10 @@ export function PdfLiveViewer({
     }
   }, [printTriggerRef, handlePrint]);
 
-  const handleOpenBlobInNewTab = () => {
-    if (!pdfBytes) return;
-    const blob = new Blob([pdfBytes], { type: 'application/pdf' });
+  const handleOpenBlobInNewTab = async () => {
+    const activeBytes = (onEnsurePdfBytes ? await onEnsurePdfBytes() : pdfBytes) || pdfBytes;
+    if (!activeBytes) return;
+    const blob = new Blob([activeBytes], { type: 'application/pdf' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
@@ -354,15 +438,18 @@ export function PdfLiveViewer({
   };
 
   const handleNativeShare = async () => {
-    if (!pdfBytes) return;
-    await shareOrDownloadPdfBytes(pdfBytes, title);
+    const activeBytes = (onEnsurePdfBytes ? await onEnsurePdfBytes() : pdfBytes) || pdfBytes;
+    if (!activeBytes) return;
+    await shareOrDownloadPdfBytes(activeBytes, title);
   };
 
   const handleDownloadHospitalPdf = async () => {
-    if (!pdfBytes || isGeneratingHospitalPdf) return;
+    if (isGeneratingHospitalPdf) return;
     setIsGeneratingHospitalPdf(true);
     try {
-      const compatBytes = await generateHospitalCompatiblePdf(pdfBytes);
+      const activeBytes = (onEnsurePdfBytes ? await onEnsurePdfBytes() : pdfBytes) || pdfBytes;
+      if (!activeBytes) return;
+      const compatBytes = await generateHospitalCompatiblePdf(activeBytes);
       const baseName = title.replace(/\.pdf$/i, '');
       downloadPdfBytes(compatBytes, `${baseName}_impressora_hospital.pdf`);
     } catch (err) {
@@ -374,10 +461,10 @@ export function PdfLiveViewer({
   };
 
   const handleScroll = (e: React.UIEvent<HTMLDivElement>) => {
-    if (pages.length <= 1) return;
+    if (displayedPages.length <= 1) return;
     const el = e.currentTarget;
     const ratio = el.scrollTop / Math.max(1, el.scrollHeight - el.clientHeight);
-    const pageIdx = Math.min(pages.length, Math.max(1, Math.round(ratio * (pages.length - 1)) + 1));
+    const pageIdx = Math.min(displayedPages.length, Math.max(1, Math.round(ratio * (displayedPages.length - 1)) + 1));
     if (pageIdx !== currentPage) setCurrentPage(pageIdx);
   };
 
@@ -422,7 +509,7 @@ export function PdfLiveViewer({
           <div className="flex items-center gap-1 bg-black/25 px-2 py-0.5 rounded text-xs font-mono text-slate-200">
             <span>{currentPage}</span>
             <span className="text-slate-400">/</span>
-            <span>{Math.max(1, pages.length)}</span>
+            <span>{Math.max(1, displayedPages.length)}</span>
           </div>
 
           <div className="h-4 w-[1px] bg-white/15 mx-0.5 sm:mx-1" />
@@ -555,20 +642,21 @@ export function PdfLiveViewer({
               )}
             </div>
           </div>
-        ) : pages.length === 0 ? (
+        ) : displayedPages.length === 0 ? (
           <div className="flex items-center justify-center h-full text-slate-300 gap-2 text-sm">
             <Loader2 className="w-5 h-5 animate-spin text-teal-400" />
             Gerando prévia do PDF...
           </div>
         ) : (
-          pages.map((p) => (
+          displayedPages.map((p, idx) => (
             <div
               key={p.pageNumber}
               style={{
+                containerType: 'inline-size',
                 width: `${zoom}%`,
                 maxWidth: `${(p.width * zoom) / 100}px`,
               }}
-              className="bg-white shadow-[0_4px_18px_rgba(0,0,0,0.45)] transition-all duration-150 shrink-0"
+              className="relative bg-white shadow-[0_4px_18px_rgba(0,0,0,0.45)] transition-all duration-150 shrink-0"
             >
               <img
                 src={p.dataUrl}
@@ -576,6 +664,15 @@ export function PdfLiveViewer({
                 className="block w-full h-auto"
                 draggable={false}
               />
+              {useInstantOverlayMode && liveOverlay && basePages.length > 0 && (
+                <LivePdfOverlay
+                  pageNumber={p.pageNumber}
+                  pageWidthPts={p.width}
+                  pageHeightPts={p.height}
+                  baseLayout={pageLayouts?.[idx]}
+                  overlay={liveOverlay}
+                />
+              )}
             </div>
           ))
         )}
