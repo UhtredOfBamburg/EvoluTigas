@@ -28,6 +28,11 @@ import {
 } from 'lucide-react';
 import { useFormTemplates, isOfficialTemplateOwner } from '@/hooks/useFormTemplates';
 import { useUser } from '@/contexts/UserContext';
+import {
+  usePatientTabs,
+  resolveSemanticFormTemplate,
+  buildPatientAutofillValues,
+} from '@/contexts/PatientTabsContext';
 import { useEnfermariaPatients } from '@/hooks/useEnfermariaPatients';
 import { useAiGenerate } from '@/hooks/useAiGenerate';
 import { useToast } from '@/hooks/useToast';
@@ -132,12 +137,26 @@ function resolveFormTemplate(targetType: string, list: FormTemplate[]): FormTemp
   return undefined;
 }
 
-export default function Formularios() {
+export interface FormulariosProps {
+  embedded?: boolean;
+  isExpanded?: boolean;
+}
+
+export default function Formularios({ embedded = false, isExpanded = false }: FormulariosProps = {}) {
   const location = useLocation();
   const navigate = useNavigate();
   const { toast } = useToast();
   const { generate } = useAiGenerate();
   const { currentUser } = useUser();
+  const {
+    activeTab,
+    activeDoc,
+    selectDoc,
+    createDoc,
+    deleteDoc,
+    updateActiveDoc,
+    updateActivePatient,
+  } = usePatientTabs();
   const {
     templates,
     communityTemplates,
@@ -158,11 +177,13 @@ export default function Formularios() {
   const internados = patients.filter((p) => p.status === 'internado');
 
   const locState = (location.state as any) || {};
-  const rawInitialForm = (locState.selectedForm || locState.formType || templates[0]?.id || '') as string;
+  const [embeddedView, setEmbeddedView] = useState<'split' | 'fields' | 'preview'>('split');
+  const [editingDocTitleId, setEditingDocTitleId] = useState<string | null>(null);
+  const [editingDocTitleVal, setEditingDocTitleVal] = useState<string>('');
 
-  const [formType, setFormType] = useState<string>(rawInitialForm);
+  const [formType, setFormType] = useState<string>(activeDoc?.templateId || templates[0]?.id || '');
   const [isManagingTemplates, setIsManagingTemplates] = useState<boolean>(
-    location.pathname.endsWith('/meus') || Boolean(locState.openManage)
+    !embedded && (location.pathname.endsWith('/meus') || Boolean(locState.openManage))
   );
   const [templatesPanelTab, setTemplatesPanelTab] = useState<'meus' | 'comunitigas'>('meus');
   const [selectedPublishId, setSelectedPublishId] = useState<string>('');
@@ -185,8 +206,8 @@ export default function Formularios() {
   const [isSavingPreset, setIsSavingPreset] = useState<boolean>(false);
   const [presetNameInput, setPresetNameInput] = useState<string>('');
 
-  // AI Auto-fill state
-  const [showAiAutoFill, setShowAiAutoFill] = useState<boolean>(true);
+  // AI Auto-fill state (recolhido por padrão — 100% opcional!)
+  const [showAiAutoFill, setShowAiAutoFill] = useState<boolean>(false);
   const [aiContextText, setAiContextText] = useState<string>('');
   const [aiScreenshot, setAiScreenshot] = useState<{ name: string; mimeType: string; data: string } | null>(null);
   const [isAutoFilling, setIsAutoFilling] = useState<boolean>(false);
@@ -219,19 +240,105 @@ export default function Formularios() {
   };
 
   const appliedLocationKeyRef = useRef<string>('');
+  const hydratedDocSigRef = useRef<string>('');
+  const skipPersistRef = useRef<boolean>(true);
+  const prevTabDemoRef = useRef<{ tabId: string; tplId: string; values: Record<string, string> }>({
+    tabId: '',
+    tplId: '',
+    values: {},
+  });
 
-  // Keep formType synchronized when navigating with a new location.state
+  // Handle legacy navigation state (from Ambulatório, Enfermaria, Prescrições, CommandPalette)
   useEffect(() => {
+    if (embedded) return;
     const incomingForm = (locState.selectedForm || locState.formType || '') as string;
-    if (incomingForm) {
-      setFormType(incomingForm);
+    const hasIncomingPayload = Boolean(
+      incomingForm ||
+        locState.fromGuide ||
+        (Array.isArray(locState.medications) && locState.medications.length > 0) ||
+        locState.patientName ||
+        locState.examesSolicitados ||
+        locState.prescricao
+    );
+    if (!hasIncomingPayload || templates.length === 0) return;
+    if (appliedLocationKeyRef.current === location.key) return;
+    appliedLocationKeyRef.current = location.key;
+
+    if (locState.patientName && !activeTab.nome.trim()) {
+      updateActivePatient({ nome: String(locState.patientName) });
+    }
+
+    const mappedMeds: MedicationItem[] | undefined =
+      Array.isArray(locState.medications) && locState.medications.length > 0
+        ? locState.medications.map((m: any, i: number) => ({
+            id: String(i + 1),
+            via: m.via || 'Oral',
+            quantidade: m.quantidade || 'CONTÍNUO',
+            item: m.item || '',
+            posologia: m.posologia || '',
+          }))
+        : undefined;
+
+    const targetTplId = incomingForm || activeDoc.templateId || templates[0]?.id || 'receita_simples';
+    const resolvedTpl = resolveSemanticFormTemplate(targetTplId, templates);
+    const extraValues: Record<string, string> = {};
+    if (resolvedTpl) {
+      resolvedTpl.fields.forEach((f) => {
+        const lower = f.label.toLowerCase();
+        if (locState.patientName && (lower.includes('paciente') || f.id === 'nome')) {
+          extraValues[f.id] = locState.patientName;
+        }
+        if (locState.cid && /\bcid(?:\s*-?\s*10)?\b/.test(lower) && !lower.includes('cidade')) {
+          extraValues[f.id] = locState.cid;
+        }
+        if ((locState.dias || locState.diasAfastamento) && lower.includes('dias')) {
+          extraValues[f.id] = String(locState.dias || locState.diasAfastamento);
+        }
+        if (locState.especialidade && lower.includes('especialidade')) {
+          extraValues[f.id] = locState.especialidade;
+        }
+        if (locState.motivo && (lower.includes('motivo') || lower.includes('sintomas') || lower.includes('justificativa') || lower.includes('observa'))) {
+          extraValues[f.id] = locState.motivo;
+        }
+        if (locState.indicacaoClinica && lower.includes('indica')) {
+          extraValues[f.id] = locState.indicacaoClinica;
+        }
+        if (locState.examesSolicitados && isRequestedExamsField(f, resolvedTpl)) {
+          extraValues[f.id] = locState.examesSolicitados;
+        }
+        if (locState.prescricao && isPrescriptionField(f, resolvedTpl)) {
+          extraValues[f.id] = locState.prescricao;
+        }
+      });
+    }
+
+    if (mappedMeds || locState.examesSolicitados || locState.motivo || locState.prescricao || locState.fromGuide) {
+      createDoc({
+        templateId: targetTplId,
+        values: extraValues,
+        medications: mappedMeds,
+        prescricaoMode: !mappedMeds && locState.prescricao ? 'livre' : 'formulario',
+        templatesList: templates,
+        cid: locState.cid,
+        fromGuide: Boolean(locState.fromGuide),
+      });
+    } else if (incomingForm && resolvedTpl) {
+      updateActiveDoc({ templateId: resolvedTpl.id });
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [location.key]);
+  }, [location.key, templates.length, embedded]);
+
+  // Keep formType aligned with activeDoc.templateId
+  useEffect(() => {
+    if (activeDoc?.templateId) {
+      setFormType(activeDoc.templateId);
+    }
+  }, [activeDoc?.id, activeDoc?.templateId]);
 
   // Resolve activeTemplate from user templates (normalizing AIH boxes and Receita date fields)
   useEffect(() => {
-    const custom = resolveFormTemplate(formType, templates);
+    const target = activeDoc?.templateId || formType;
+    const custom = resolveSemanticFormTemplate(target, templates);
     if (custom) {
       if (custom.id !== formType) {
         setFormType(custom.id);
@@ -241,7 +348,7 @@ export default function Formularios() {
       return;
     }
 
-    if (templates.length > 0 && (!formType || !templates.some((t) => t.id === formType))) {
+    if (templates.length > 0 && (!target || !templates.some((t) => t.id === target))) {
       setFormType(templates[0].id);
       setActiveTemplate(normalizeAihTemplate(ensureReceitaDateField(templates[0])));
       setIsLoadingTemplate(false);
@@ -251,18 +358,21 @@ export default function Formularios() {
     setActiveTemplate(null);
     setPdfBytes(null);
     setIsLoadingTemplate(false);
-  }, [formType, templates]);
+  }, [activeDoc?.templateId, formType, templates]);
 
-  // Initialize default values & pre-populate from location.state when activeTemplate or navigation changes
+  // Hydrate form state whenever activeTab, activeDoc, or activeTemplate changes
   useEffect(() => {
-    if (!activeTemplate) return;
+    if (!activeTemplate || !activeDoc) return;
+    const sig = `${activeTab.id}::${activeDoc.id}::${activeTemplate.id}`;
+    if (hydratedDocSigRef.current === sig) return;
+    hydratedDocSigRef.current = sig;
+    skipPersistRef.current = true;
 
     const initialSizes: Record<string, number> = {};
     const initialAligns: Record<string, VerticalAlignMode> = {};
+    const autoDemo = buildPatientAutofillValues(activeTab, activeTemplate);
+    const savedValues = activeDoc.values || {};
     const initialValues: Record<string, string> = {};
-    const fromGuideOrMeds =
-      Boolean(locState.fromGuide) ||
-      (Array.isArray(locState.medications) && locState.medications.length > 0);
 
     activeTemplate.fields.forEach((f) => {
       const lower = f.label.toLowerCase();
@@ -273,93 +383,126 @@ export default function Formularios() {
         !lower.includes('comprador') &&
         !lower.includes('dispensa') &&
         !lower.includes('entrega');
-      initialSizes[f.id] = f.fontSize || (isReqDate ? 12.06 : 10);
-      initialAligns[f.id] = f.slashDateSlots || f.combCells || f.combCellX ? 'middle' : 'bottom';
+      initialSizes[f.id] = activeDoc.fieldFontSizes?.[f.id] || f.fontSize || (isReqDate ? 12.06 : 10);
+      initialAligns[f.id] =
+        activeDoc.fieldAlignments?.[f.id] ||
+        (f.slashDateSlots || f.combCells || f.combCellX ? 'middle' : 'bottom');
 
-      if (fromGuideOrMeds && isReqDate) {
-        initialValues[f.id] = todayBr();
-      }
-
-      // Pre-fill from location.state if navigating from Guia de Prescrições, Ambulatório or Enfermaria
-      if (locState.patientName && (lower.includes('paciente') || f.id === 'nome')) {
-        initialValues[f.id] = locState.patientName;
-      }
-      if (locState.cid && /\bcid(?:\s*-?\s*10)?\b/.test(lower) && !lower.includes('cidade')) {
-        initialValues[f.id] = locState.cid;
-      }
-      if ((locState.dias || locState.diasAfastamento) && lower.includes('dias')) {
-        initialValues[f.id] = String(locState.dias || locState.diasAfastamento);
-      }
-      if (locState.especialidade && lower.includes('especialidade')) {
-        initialValues[f.id] = locState.especialidade;
-      }
-      if (locState.motivo && (lower.includes('motivo') || lower.includes('sintomas') || lower.includes('justificativa') || lower.includes('observa'))) {
-        initialValues[f.id] = locState.motivo;
-      }
-      if (locState.indicacaoClinica && lower.includes('indica')) {
-        initialValues[f.id] = locState.indicacaoClinica;
-      }
-      if (locState.examesSolicitados && isRequestedExamsField(f, activeTemplate)) {
-        initialValues[f.id] = locState.examesSolicitados;
-      }
-      if (locState.prescricao && isPrescriptionField(f, activeTemplate)) {
-        initialValues[f.id] = locState.prescricao;
+      const draftVal = savedValues[f.id];
+      if (draftVal !== undefined && draftVal !== '') {
+        initialValues[f.id] = draftVal;
+      } else if (autoDemo[f.id]) {
+        initialValues[f.id] = autoDemo[f.id];
       }
     });
 
-    // If Atestado has patient name or days, build initial declaration text if empty
     if (activeTemplate.id === 'atestado' && !initialValues.textoAtestado) {
-      const pName = initialValues.nome || '_____________________________________';
+      const pName = initialValues.nome || activeTab.nome || '_____________________________________';
       const dias = initialValues.dias || '____';
       const cidPart = initialValues.cid ? ` (CID-10: ${initialValues.cid})` : '';
       initialValues.textoAtestado = `Atesto para os devidos fins que o(a) paciente ${pName} foi atendido(a) nesta unidade de saúde e necessita de ${dias} dia(s) de afastamento de suas atividades habituais por motivo de doença${cidPart}.`;
     }
 
-    if (Array.isArray(locState.medications) && locState.medications.length > 0) {
-      const mappedMeds: MedicationItem[] = locState.medications.map((m: any, i: number) => ({
-        id: String(i + 1),
-        via: m.via || 'Oral',
-        quantidade: m.quantidade || 'CONTÍNUO',
-        item: m.item || '',
-        posologia: m.posologia || '',
-      }));
-      setMedications(mappedMeds);
-      setPrescricaoMode('formulario');
-      const formatted = formatMedicationsToText(mappedMeds);
-      activeTemplate.fields
-        .filter((f) => isPrescriptionField(f, activeTemplate))
-        .forEach((pf) => {
-          initialValues[pf.id] = formatted;
-        });
-    } else if (locState.prescricao) {
-      setPrescricaoMode('livre');
+    const draftMeds =
+      Array.isArray(activeDoc.medications) && activeDoc.medications.length > 0
+        ? activeDoc.medications
+        : [{ id: '1', via: 'Oral', quantidade: 'CONTÍNUO', item: '', posologia: '' }];
+
+    const mode = activeDoc.prescricaoMode || 'formulario';
+    setMedications(draftMeds);
+    setPrescricaoMode(mode);
+    if (mode === 'formulario') {
+      const formatted = formatMedicationsToText(draftMeds);
+      if (formatted) {
+        activeTemplate.fields
+          .filter((f) => isPrescriptionField(f, activeTemplate))
+          .forEach((pf) => {
+            initialValues[pf.id] = formatted;
+          });
+      }
     }
 
+    prevTabDemoRef.current = { tabId: activeTab.id, tplId: activeTemplate.id, values: autoDemo };
     setFieldFontSizes(initialSizes);
     setFieldAlignments(initialAligns);
     setTemplateValues(initialValues);
-    setSelectedPresetId('');
+    setSelectedPresetId(activeDoc.presetId || '');
 
-    if (locState.fromGuide && appliedLocationKeyRef.current !== location.key) {
-      appliedLocationKeyRef.current = location.key;
-      const requestedControle = locState.selectedForm === 'receita_controle';
-      const requestedSimples = locState.selectedForm === 'receita_simples';
-      if (requestedControle && !isControleEspecialTemplate(activeTemplate)) {
-        toast(
-          `Molde de Controle Especial não encontrado — carregado "${activeTemplate.name}".`,
-          'error'
-        );
-      } else if (requestedSimples && isControleEspecialTemplate(activeTemplate)) {
-        toast(
-          `Molde de Receita Simples não encontrado — carregado "${activeTemplate.name}".`,
-          'info'
-        );
-      } else {
-        toast(`Prescrição pronta no molde "${activeTemplate.name}"!`, 'success');
-      }
+    setTimeout(() => {
+      skipPersistRef.current = false;
+    }, 0);
+  }, [activeTab, activeDoc, activeTemplate]);
+
+  // Live propagation when user edits Patient Tab demographics (nome, prontuario, nascimento, cns...) while Formulários is open
+  useEffect(() => {
+    if (!activeTemplate) return;
+    if (
+      prevTabDemoRef.current.tabId !== activeTab.id ||
+      prevTabDemoRef.current.tplId !== activeTemplate.id
+    ) {
+      return;
     }
+    const nextAuto = buildPatientAutofillValues(activeTab, activeTemplate);
+    const prevAuto = prevTabDemoRef.current.values;
+
+    const changedKeys = Array.from(new Set([...Object.keys(nextAuto), ...Object.keys(prevAuto)])).filter(
+      (k) => (nextAuto[k] || '') !== (prevAuto[k] || '')
+    );
+    if (changedKeys.length === 0) return;
+
+    setTemplateValues((prev) => {
+      let didUpdate = false;
+      const updated = { ...prev };
+      changedKeys.forEach((k) => {
+        const cur = updated[k] || '';
+        const oldAuto = prevAuto[k] || '';
+        if (!cur || cur === oldAuto) {
+          updated[k] = nextAuto[k] || '';
+          didUpdate = true;
+        }
+      });
+      return didUpdate ? updated : prev;
+    });
+    prevTabDemoRef.current = { tabId: activeTab.id, tplId: activeTemplate.id, values: nextAuto };
+  }, [
+    activeTemplate,
+    activeTab.id,
+    activeTab.nome,
+    activeTab.prontuario,
+    activeTab.nascimento,
+    activeTab.cns,
+    activeTab.cpf,
+    activeTab.telefone,
+    activeTab.mae,
+    activeTab.sexo,
+    activeTab.endereco,
+    activeTab.cep,
+    activeTab.municipio,
+    activeTab.ibge,
+    activeTab.uf,
+  ]);
+
+  // Persist user edits cleanly back into the active PatientTab document
+  useEffect(() => {
+    if (skipPersistRef.current || !activeTemplate || !activeDoc) return;
+    const expectedSig = `${activeTab.id}::${activeDoc.id}::${activeTemplate.id}`;
+    if (hydratedDocSigRef.current !== expectedSig) return;
+
+    const timer = setTimeout(() => {
+      updateActiveDoc({
+        templateId: activeTemplate.id,
+        values: templateValues,
+        medications,
+        prescricaoMode,
+        fieldFontSizes,
+        fieldAlignments,
+        presetId: selectedPresetId,
+      });
+    }, 180);
+
+    return () => clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeTemplate?.id, location.key]);
+  }, [templateValues, medications, prescricaoMode, fieldFontSizes, fieldAlignments, selectedPresetId]);
 
   // Keep prescription field synchronized when in 'formulario' mode
   useEffect(() => {
@@ -504,11 +647,22 @@ export default function Formularios() {
     });
   };
 
+  const handleSwitchTemplate = (newTemplateId: string) => {
+    setFormType(newTemplateId);
+    if (newTemplateId) {
+      updateActiveDoc({ templateId: newTemplateId });
+    }
+  };
+
   const handleClearForm = () => {
     if (!activeTemplate) return;
+    const emptyMeds: MedicationItem[] = [
+      { id: '1', via: 'Oral', quantidade: 'CONTÍNUO', item: '', posologia: '' },
+    ];
     setTemplateValues({});
-    setMedications([{ id: '1', via: 'Oral', quantidade: 'CONTÍNUO', item: '', posologia: '' }]);
+    setMedications(emptyMeds);
     setSelectedPresetId('');
+    updateActiveDoc({ values: {}, medications: emptyMeds, presetId: '' });
     toast('Campos limpos.', 'info');
   };
 
@@ -618,6 +772,10 @@ export default function Formularios() {
       });
       return next;
     });
+
+    if (!activeTab.nome.trim() && chosen.name) {
+      updateActivePatient({ nome: chosen.name });
+    }
 
     setAiContextText(
       `Paciente: ${chosen.name}, ${chosen.age} anos, sexo ${chosen.sex}, internado no ${chosen.bed}.\nHipótese Diagnóstica: ${chosen.diagnosis}.\nComorbidades: ${chosen.comorbidades || 'Nega'}.\nAntibióticos/Medicações: ${chosen.antibioticos || 'N/A'}.`
@@ -754,11 +912,230 @@ export default function Formularios() {
   };
 
   const formPresets = activeTemplate ? getPresetsForForm(activeTemplate.id) : [];
+  const isDualCompact = embedded && !isExpanded;
+
+  const quickDocTemplates: Array<{ label: string; type: string }> = [
+    { label: '+ Receita', type: 'receita_simples' },
+    { label: '+ Controle Esp.', type: 'receita_controle' },
+    { label: '+ Encam.', type: 'encaminhamento' },
+    { label: '+ Exames', type: 'pedido_exames' },
+    { label: '+ AIH', type: 'aih' },
+  ];
+
+  const handleCreateQuickDoc = (semanticType: string) => {
+    const resolved = resolveSemanticFormTemplate(semanticType, templates);
+    if (!resolved) {
+      toast('Molde não encontrado na sua lista. Adicione em Gerenciar Moldes.', 'info');
+      return;
+    }
+    const created = createDoc({
+      templateId: resolved.id,
+      templatesList: templates,
+    });
+    setFormType(created.templateId);
+    toast(`"${created.title}" criado na aba de ${activeTab.nome || 'Paciente'}.`, 'success');
+  };
 
   return (
-    <div className="space-y-4 max-w-[1400px] mx-auto pb-6">
+    <div className={embedded ? 'space-y-3 pb-2' : 'space-y-4 max-w-[1400px] mx-auto pb-6'}>
+      {/* Patient Multi-Doc Drafts Bar (Receitas, Encaminhamentos, AIH salvos nesta aba) */}
+      <div className="rounded-xl border border-[#E6E3DC] bg-white px-3 py-2 shadow-2xs space-y-2">
+        <div className="flex items-center justify-between gap-2 flex-wrap">
+          <div className="flex items-center gap-1.5 min-w-0 flex-wrap flex-1">
+            <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 shrink-0 mr-1">
+              Docs ({activeTab.docs.length}):
+            </span>
+            {activeTab.docs.map((docItem) => {
+              const isDocActive = docItem.id === activeDoc.id;
+              const isRenaming = editingDocTitleId === docItem.id;
+              return (
+                <div
+                  key={docItem.id}
+                  className={`group inline-flex items-center gap-1 rounded-lg border text-xs transition-colors shrink-0 ${
+                    isDocActive
+                      ? 'bg-teal-700 text-white border-teal-700 shadow-2xs'
+                      : 'bg-slate-50 text-slate-700 border-slate-200 hover:border-teal-300 hover:bg-teal-50/50'
+                  }`}
+                >
+                  {isRenaming ? (
+                    <input
+                      autoFocus
+                      value={editingDocTitleVal}
+                      onChange={(e) => setEditingDocTitleVal(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          if (editingDocTitleVal.trim()) {
+                            updateActiveDoc({ title: editingDocTitleVal.trim() });
+                          }
+                          setEditingDocTitleId(null);
+                        } else if (e.key === 'Escape') {
+                          setEditingDocTitleId(null);
+                        }
+                      }}
+                      onBlur={() => {
+                        if (editingDocTitleVal.trim()) {
+                          updateActiveDoc({ title: editingDocTitleVal.trim() });
+                        }
+                        setEditingDocTitleId(null);
+                      }}
+                      className="h-6 w-32 px-2 text-xs bg-white text-slate-900 rounded border border-teal-400 focus:outline-none"
+                    />
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => selectDoc(docItem.id)}
+                      onDoubleClick={() => {
+                        if (isDocActive) {
+                          setEditingDocTitleId(docItem.id);
+                          setEditingDocTitleVal(docItem.title);
+                        }
+                      }}
+                      title="Clique para alternar; duplo clique para renomear"
+                      className="px-2.5 py-1 font-medium max-w-[170px] truncate"
+                    >
+                      {docItem.title}
+                    </button>
+                  )}
+                  {isDocActive && !isRenaming && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEditingDocTitleId(docItem.id);
+                        setEditingDocTitleVal(docItem.title);
+                      }}
+                      className="p-0.5 opacity-80 hover:opacity-100"
+                      title="Renomear documento"
+                    >
+                      <Pencil className="w-2.5 h-2.5" />
+                    </button>
+                  )}
+                  {activeTab.docs.length > 1 && (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        deleteDoc(docItem.id);
+                      }}
+                      className={`pr-1.5 pl-0.5 opacity-70 hover:opacity-100 ${
+                        isDocActive ? 'text-white/90 hover:text-white' : 'text-slate-400 hover:text-red-600'
+                      }`}
+                      title="Remover documento desta aba"
+                    >
+                      <X className="w-3 h-3" />
+                    </button>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+
+          <div className="flex items-center gap-1 flex-wrap">
+            {quickDocTemplates.map((qd) => (
+              <button
+                key={qd.type}
+                type="button"
+                onClick={() => handleCreateQuickDoc(qd.type)}
+                className="px-2 py-1 rounded-md text-[11px] font-semibold border border-dashed border-slate-300 bg-white text-slate-600 hover:border-teal-500 hover:text-teal-800 hover:bg-teal-50/40 transition-colors whitespace-nowrap"
+                title={`Adicionar novo rascunho de ${qd.label.replace('+ ', '')} para este paciente`}
+              >
+                {qd.label}
+              </button>
+            ))}
+          </div>
+        </div>
+      </div>
+
       {/* Top Header & Form Selector Bar */}
       <div className="flex flex-col gap-3">
+        {embedded ? (
+          <div className="flex items-center justify-between gap-2 flex-wrap bg-white rounded-xl border border-[#E6E3DC] px-3 py-2 shadow-2xs">
+            <div className="flex items-center gap-2 min-w-[200px] flex-1">
+              <FileText className="w-4 h-4 text-teal-700 shrink-0" />
+              <select
+                value={formType}
+                onChange={(e) => handleSwitchTemplate(e.target.value)}
+                aria-label="Selecionar molde do formulário"
+                className="h-8 flex-1 min-w-[180px] rounded-lg border border-slate-200 bg-slate-50/70 px-2.5 text-xs font-semibold text-slate-800 focus:outline-none focus:ring-2 focus:ring-teal-600"
+              >
+                {templates.map((t) => (
+                  <option key={t.id} value={t.id}>
+                    {t.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="flex items-center gap-1.5 flex-wrap">
+              {isDualCompact && (
+                <div className="inline-flex items-center p-0.5 rounded-lg bg-slate-100 border border-slate-200">
+                  {(
+                    [
+                      { id: 'split', label: 'Tudo' },
+                      { id: 'fields', label: 'Só Campos' },
+                      { id: 'preview', label: 'Só PDF' },
+                    ] as const
+                  ).map((mode) => (
+                    <button
+                      key={mode.id}
+                      type="button"
+                      onClick={() => setEmbeddedView(mode.id)}
+                      className={`px-2 py-1 rounded-md text-[11px] font-semibold transition-colors ${
+                        embeddedView === mode.id
+                          ? 'bg-white text-teal-800 shadow-2xs'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      {mode.label}
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              {activeTemplate && (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={handleCustomizeTemplateBoxes}
+                  className="h-8 text-[11px] px-2 border-slate-200 text-slate-700 hover:bg-slate-100"
+                  title="Ajustar posição das caixas neste PDF"
+                >
+                  <SlidersHorizontal className="w-3.5 h-3.5 mr-1 text-teal-600" />
+                  Caixas
+                </Button>
+              )}
+
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => {
+                  if (isManagingTemplates && templatesPanelTab === 'meus') {
+                    setIsManagingTemplates(false);
+                  } else {
+                    setTemplatesPanelTab('meus');
+                    setIsManagingTemplates(true);
+                  }
+                }}
+                className={`h-8 text-[11px] px-2 border-slate-200 ${
+                  isManagingTemplates
+                    ? 'bg-teal-50 text-teal-800 border-teal-300'
+                    : 'text-slate-700 hover:bg-slate-100'
+                }`}
+              >
+                <FolderKanban className="w-3.5 h-3.5 mr-1 text-teal-600" />
+                Moldes ({templates.length})
+              </Button>
+
+              <Button
+                size="sm"
+                onClick={() => navigate('/formularios/novo')}
+                className="h-8 text-[11px] px-2.5 bg-teal-600 hover:bg-teal-700 text-white"
+              >
+                <Plus className="w-3.5 h-3.5 mr-1" />
+                + PDF
+              </Button>
+            </div>
+          </div>
+        ) : (
         <div className="flex items-center justify-between flex-wrap gap-3">
           <div>
             <h1 className="text-2xl font-bold tracking-tight text-slate-900">
@@ -831,6 +1208,7 @@ export default function Formularios() {
             </Button>
           </div>
         </div>
+        )}
 
         {/* Painel Unificado: Meus Moldes PDF & Documentos da Comunitigas */}
         {isManagingTemplates && (
@@ -872,7 +1250,7 @@ export default function Formularios() {
                       size="sm"
                       onClick={() => {
                         clearAllTemplates();
-                        setFormType('');
+                        handleSwitchTemplate('');
                         toast('Todos os moldes salvos foram removidos.', 'info');
                       }}
                       className="h-7 text-xs text-red-600 border-red-200 hover:bg-red-50 bg-white"
@@ -917,7 +1295,7 @@ export default function Formularios() {
                           <div
                             key={t.id}
                             onClick={() => {
-                              setFormType(t.id);
+                              handleSwitchTemplate(t.id);
                             }}
                             className={`p-3 rounded-lg border bg-white cursor-pointer transition-all flex flex-col justify-between gap-2 ${
                               formType === t.id
@@ -1136,7 +1514,7 @@ export default function Formularios() {
                                 type="button"
                                 onClick={async () => {
                                   const added = await addCommunityTemplateToMyForms(ct);
-                                  setFormType(added.id);
+                                  handleSwitchTemplate(added.id);
                                   toast(`"${ct.name}" aberto para preenchimento!`, 'success');
                                 }}
                                 className="flex-1 px-2.5 py-1.5 rounded text-xs font-semibold bg-teal-600 hover:bg-teal-700 text-white transition-colors text-center"
@@ -1154,7 +1532,7 @@ export default function Formularios() {
                                   type="button"
                                   onClick={async () => {
                                     const added = await addCommunityTemplateToMyForms(ct);
-                                    setFormType(added.id);
+                                    handleSwitchTemplate(added.id);
                                     toast(`"${ct.name}" adicionado aos seus formulários!`, 'success');
                                   }}
                                   className="px-2.5 py-1.5 rounded text-xs font-semibold bg-teal-50 hover:bg-teal-100 text-teal-800 border border-teal-200 transition-colors flex items-center gap-1 shrink-0"
@@ -1175,41 +1553,53 @@ export default function Formularios() {
           </Card>
         )}
 
-        {/* Form Switcher Pills */}
-        <div className="flex items-center gap-2 overflow-x-auto pb-1.5 pt-0.5">
-          {templates.map((t) => (
+        {/* Form Switcher Pills (exibido em tela cheia ou modo expandido) */}
+        {!isDualCompact && (
+          <div className="flex items-center gap-2 overflow-x-auto pb-1.5 pt-0.5">
+            {templates.map((t) => (
+              <button
+                key={t.id}
+                onClick={() => handleSwitchTemplate(t.id)}
+                className={`px-3.5 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap transition-colors border flex items-center gap-1.5 ${
+                  formType === t.id
+                    ? 'bg-teal-700 text-white border-teal-700 shadow-xs'
+                    : 'bg-teal-50/60 text-teal-900 border-teal-200 hover:bg-teal-100/70'
+                }`}
+              >
+                <FileText className="w-3 h-3" />
+                {t.name}
+              </button>
+            ))}
             <button
-              key={t.id}
-              onClick={() => setFormType(t.id)}
-              className={`px-3.5 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap transition-colors border flex items-center gap-1.5 ${
-                formType === t.id
-                  ? 'bg-teal-700 text-white border-teal-700 shadow-xs'
-                  : 'bg-teal-50/60 text-teal-900 border-teal-200 hover:bg-teal-100/70'
-              }`}
+              type="button"
+              onClick={() => {
+                setTemplatesPanelTab('comunitigas');
+                setIsManagingTemplates(true);
+              }}
+              className="px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap transition-colors border border-dashed border-teal-400 text-teal-800 bg-white hover:bg-teal-50 flex items-center gap-1.5"
+              title="Ver e adicionar formulários da Comunitigas"
             >
-              <FileText className="w-3 h-3" />
-              {t.name}
+              <Users className="w-3.5 h-3.5 text-teal-600" />
+              + Documentos da Comunitigas ({communityTemplates.length})
             </button>
-          ))}
-          <button
-            type="button"
-            onClick={() => {
-              setTemplatesPanelTab('comunitigas');
-              setIsManagingTemplates(true);
-            }}
-            className="px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap transition-colors border border-dashed border-teal-400 text-teal-800 bg-white hover:bg-teal-50 flex items-center gap-1.5"
-            title="Ver e adicionar formulários da Comunitigas"
-          >
-            <Users className="w-3.5 h-3.5 text-teal-600" />
-            + Documentos da Comunitigas ({communityTemplates.length})
-          </button>
-        </div>
+          </div>
+        )}
       </div>
 
-      {/* Main Split-Screen Workspace */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+      {/* Main Split-Screen / Adaptive Estúdio Workspace */}
+      <div className={isDualCompact ? 'flex flex-col gap-3' : 'grid grid-cols-1 lg:grid-cols-12 gap-6 items-start'}>
         {/* LEFT COLUMN: Form Controls, Saved Presets & AI Auto-Fill */}
-        <div className="lg:col-span-6 space-y-4 lg:max-h-[calc(100vh-185px)] lg:overflow-y-auto pr-1">
+        <div
+          className={
+            isDualCompact
+              ? embeddedView === 'preview'
+                ? 'hidden'
+                : embeddedView === 'split'
+                ? 'space-y-3 max-h-[38vh] overflow-y-auto pr-1 custom-scrollbar'
+                : 'space-y-3'
+              : 'lg:col-span-6 space-y-4 lg:max-h-[calc(100vh-185px)] lg:overflow-y-auto pr-1'
+          }
+        >
           {/* 1. Saved Fill Presets Bar (Matching Reference Image 3) */}
           <Card className="border-slate-200 shadow-2xs">
             <CardContent className="p-4 space-y-2">
@@ -1352,26 +1742,39 @@ export default function Formularios() {
               )}
 
               <div className="flex items-center justify-between gap-2 pt-0.5 flex-wrap">
-                <input
-                  ref={aiImageInputRef}
-                  type="file"
-                  accept="image/*"
-                  className="hidden"
-                  onChange={(e) => {
-                    const f = e.target.files?.[0];
-                    if (f) handleScreenshotFile(f);
-                  }}
-                />
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={() => aiImageInputRef.current?.click()}
-                  className="h-8 text-xs bg-white border-teal-200 text-teal-800 hover:bg-teal-100/50"
-                >
-                  <ImagePlus className="w-3.5 h-3.5 mr-1.5" />
-                  Anexar Print da Tela
-                </Button>
+                <div className="flex items-center gap-2 flex-wrap">
+                  <input
+                    ref={aiImageInputRef}
+                    type="file"
+                    accept="image/*"
+                    className="hidden"
+                    onChange={(e) => {
+                      const f = e.target.files?.[0];
+                      if (f) handleScreenshotFile(f);
+                    }}
+                  />
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => aiImageInputRef.current?.click()}
+                    className="h-8 text-xs bg-white border-teal-200 text-teal-800 hover:bg-teal-100/50"
+                  >
+                    <ImagePlus className="w-3.5 h-3.5 mr-1.5" />
+                    Anexar Print
+                  </Button>
+                  {activeTab.anamnese.trim() && (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={() => setAiContextText(activeTab.anamnese)}
+                      className="h-8 text-xs bg-white border-slate-200 text-slate-700 hover:bg-slate-100"
+                    >
+                      Usar Anamnese da Aba
+                    </Button>
+                  )}
+                </div>
 
                 <Button
                   type="button"
@@ -1395,13 +1798,15 @@ export default function Formularios() {
           )}
 
           {!showAiAutoFill && (
-            <button
-              type="button"
-              onClick={() => setShowAiAutoFill(true)}
-              className="text-xs text-teal-700 font-medium hover:underline flex items-center gap-1"
-            >
-              <Sparkles className="w-3.5 h-3.5" /> Mostrar Preenchimento Automático por IA
-            </button>
+            <div className="flex items-center justify-between px-1">
+              <button
+                type="button"
+                onClick={() => setShowAiAutoFill(true)}
+                className="text-xs text-teal-700 font-medium hover:underline flex items-center gap-1.5"
+              >
+                <Sparkles className="w-3.5 h-3.5" /> Preencher com IA a partir de prontuário ou print (opcional)
+              </button>
+            </div>
           )}
 
           {/* 3. Dynamic Form Fields List (Matching Reference Images 1, 2 & 3) */}
@@ -2002,9 +2407,25 @@ export default function Formularios() {
           </Card>
         </div>
 
-        {/* RIGHT COLUMN: Native Browser PDF Viewer (Matching Reference Images 2 & 3) */}
-        <div className="lg:col-span-6 sticky top-4 space-y-3">
-          <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs flex flex-col h-[calc(100vh-185px)] min-h-[600px]">
+        {/* RIGHT COLUMN: Native Browser PDF Viewer */}
+        <div
+          className={
+            isDualCompact
+              ? embeddedView === 'fields'
+                ? 'hidden'
+                : 'space-y-2'
+              : 'lg:col-span-6 sticky top-4 space-y-3'
+          }
+        >
+          <div
+            className={
+              isDualCompact
+                ? `rounded-2xl border border-[#E6E3DC] bg-white p-3.5 shadow-xs flex flex-col ${
+                    embeddedView === 'preview' ? 'h-[calc(100vh-225px)] min-h-[540px]' : 'h-[50vh] min-h-[420px]'
+                  }`
+                : 'rounded-2xl border border-slate-200 bg-white p-4 shadow-xs flex flex-col h-[calc(100vh-185px)] min-h-[600px]'
+            }
+          >
             <div className="flex items-center justify-between gap-2 pb-2.5 flex-wrap">
               <span className="text-xs font-bold tracking-wider uppercase text-slate-600 flex items-center gap-2">
                 <FileText className="w-4 h-4 text-teal-600" />

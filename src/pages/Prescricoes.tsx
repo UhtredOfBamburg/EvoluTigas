@@ -29,6 +29,8 @@ import {
 import { cn, copyToClipboard } from '@/lib/utils';
 import { useLocalStorage } from '@/hooks/useLocalStorage';
 import { useEnfermariaPatients } from '@/hooks/useEnfermariaPatients';
+import { useFormTemplates } from '@/hooks/useFormTemplates';
+import { usePatientTabs } from '@/contexts/PatientTabsContext';
 import { useToast } from '@/hooks/useToast';
 import { formatMedicationsToText } from '@/lib/generateFilledPdf';
 import {
@@ -83,11 +85,21 @@ function formatComputedWeightDose(weightKg: number, med: GuideMedicationItem): s
   return null;
 }
 
-export default function Prescricoes() {
+export interface PrescricoesProps {
+  embedded?: boolean;
+  onSentToFormularios?: () => void;
+}
+
+export default function Prescricoes({
+  embedded = false,
+  onSentToFormularios,
+}: PrescricoesProps = {}) {
   const navigate = useNavigate();
   const location = useLocation();
   const { toast } = useToast();
   const { patients } = useEnfermariaPatients();
+  const { templates } = useFormTemplates();
+  const { activeTab, createDoc, updateActivePatient } = usePatientTabs();
   const [ambulatorioPacientes] = useLocalStorage<any[]>('evolutigas_ambulatorio_pacientes_v1', []);
 
   // Persisted user preferences
@@ -102,9 +114,8 @@ export default function Prescricoes() {
   const [query, setQuery] = useState<string>('');
   const [quickFilter, setQuickFilter] = useState<QuickFilterMode>('todas');
   const [selectedSpecialty, setSelectedSpecialty] = useState<PrescriptionSpecialty | null>(null);
-  const [showAllSpecialties, setShowAllSpecialties] = useState<boolean>(true);
 
-  // Selected protocol & mobile view state
+  // Selected protocol & mobile/embedded view state
   const locState = (location.state as { protocolId?: string } | null) || null;
   const [selectedProtocolId, setSelectedProtocolId] = useState<string>(() => {
     if (locState?.protocolId && ALL_PRESCRIPTION_PROTOCOLS.some((p) => p.id === locState.protocolId)) {
@@ -120,9 +131,13 @@ export default function Prescricoes() {
   const [medOverrides, setMedOverrides] = useState<Record<string, MedOverride>>({});
   const [editingMedId, setEditingMedId] = useState<string | null>(null);
   const [includeOrientacoesInObs, setIncludeOrientacoesInObs] = useState<boolean>(false);
-  const [patientName, setPatientName] = useState<string>('');
+  const [patientName, setPatientName] = useState<string>(activeTab.nome || '');
   const [weightInput, setWeightInput] = useState<string>('70');
   const [copiedId, setCopiedId] = useState<string | null>(null);
+
+  useEffect(() => {
+    setPatientName(activeTab.nome || '');
+  }, [activeTab.id, activeTab.nome]);
 
   const favoritesSet = useMemo(() => new Set(favoriteIds), [favoriteIds]);
 
@@ -201,13 +216,10 @@ export default function Prescricoes() {
     setIncludeOrientacoesInObs(false);
   }, [activeProtocol?.id]);
 
-  // Reset selected medications when scenario changes
+  // Open protocol scenarios clean (no forced pre-selection — user picks checkboxes or uses 1-click "Marcar 1ª linha")
   useEffect(() => {
     if (!activeScenario) return;
-    const defaults = activeScenario.medications
-      .filter((m) => m.defaultSelected !== false)
-      .map((m) => m.id);
-    setCheckedMedIds(new Set(defaults));
+    setCheckedMedIds(new Set());
     setEditingMedId(null);
   }, [activeScenario?.id]);
 
@@ -302,15 +314,29 @@ export default function Prescricoes() {
     }
 
     const medicationsPayload = buildSelectedMedicationItems();
-    navigate('/formularios', {
-      state: {
-        selectedForm: targetForm,
-        fromGuide: true,
-        patientName: patientName.trim() || undefined,
-        cid: activeProtocol.cid,
-        medications: medicationsPayload,
-      },
+    const resolvedName = patientName.trim();
+    if (resolvedName && !activeTab.nome.trim()) {
+      updateActivePatient({ nome: resolvedName });
+    }
+
+    const createdDoc = createDoc({
+      templateId: targetForm,
+      title: `${activeProtocol.title.split('—')[0].trim().slice(0, 22)} (${targetForm === 'receita_controle' ? 'CE' : 'Simples'})`,
+      values: resolvedName ? { nome: resolvedName } : undefined,
+      medications: medicationsPayload,
+      prescricaoMode: 'formulario',
+      templatesList: templates,
+      cid: activeProtocol.cid,
+      fromGuide: true,
     });
+
+    if (embedded) {
+      toast(`"${createdDoc.title}" gerada na aba e aberta nos Formulários à direita!`, 'success');
+      onSentToFormularios?.();
+    } else {
+      toast(`"${createdDoc.title}" pronta na Central de Formulários!`, 'success');
+      navigate('/formularios');
+    }
   };
 
   const handleCopyPrescriptionText = async () => {
@@ -385,13 +411,20 @@ export default function Prescricoes() {
     !selectedMeds.some((m) => m.via === 'Oral' || m.via === 'Oftálmica' || m.via === 'Intravaginal' || m.via === 'Nasal' || m.via === 'Inalatória' || m.via === 'Tópica');
 
   return (
-    <div className="max-w-7xl mx-auto">
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
-        {/* LEFT COLUMN: Directory & Filters (matching reference UI) */}
+    <div className={embedded ? 'w-full' : 'max-w-7xl mx-auto'}>
+      <div className={embedded ? 'flex flex-col gap-4' : 'grid grid-cols-1 lg:grid-cols-12 gap-5 items-start'}>
+        {/* LEFT COLUMN: Directory & Filters */}
         <Card
           className={cn(
-            'lg:col-span-5 xl:col-span-5 overflow-hidden border-slate-200/90 shadow-xs lg:sticky lg:top-2 lg:flex lg:flex-col lg:max-h-[calc(100vh-4.5rem)]',
-            mobileShowDetail ? 'hidden lg:flex' : 'flex flex-col'
+            'overflow-hidden border-[#E6E3DC] shadow-xs flex flex-col',
+            embedded
+              ? mobileShowDetail
+                ? 'hidden'
+                : 'max-h-[calc(100vh-230px)]'
+              : cn(
+                  'lg:col-span-5 xl:col-span-5 lg:sticky lg:top-2 lg:max-h-[calc(100vh-7.5rem)]',
+                  mobileShowDetail ? 'hidden lg:flex' : 'flex'
+                )
           )}
         >
           {/* Compact Header */}
@@ -435,7 +468,7 @@ export default function Prescricoes() {
               )}
             </div>
 
-            {/* Quick Filter Pills */}
+            {/* Quick Filter Pills + Clean Select Specialty Filter (Editorial Contido) */}
             <div className="flex flex-wrap items-center gap-1.5">
               {(
                 [
@@ -444,8 +477,8 @@ export default function Prescricoes() {
                     id: 'favoritas',
                     label: favoriteIds.length > 0 ? `★ Favoritas (${favoriteIds.length})` : '☆ Favoritas',
                   },
-                  { id: 'pronto_atendimento', label: 'Pronto atendimento' },
-                  { id: 'receita_casa', label: 'Receita p/ Casa' },
+                  { id: 'pronto_atendimento', label: 'Pronto atend.' },
+                  { id: 'receita_casa', label: 'Receita Casa' },
                 ] as { id: QuickFilterMode; label: string }[]
               ).map((pill) => {
                 const active = quickFilter === pill.id;
@@ -455,9 +488,9 @@ export default function Prescricoes() {
                     type="button"
                     onClick={() => setQuickFilter(pill.id)}
                     className={cn(
-                      'px-3.5 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap border transition-colors shrink-0',
+                      'px-3 py-1 rounded-lg text-xs font-semibold whitespace-nowrap border transition-colors shrink-0',
                       active
-                        ? 'bg-teal-600 text-white border-teal-600 shadow-2xs'
+                        ? 'bg-teal-700 text-white border-teal-700 shadow-2xs'
                         : 'bg-white text-slate-700 border-slate-200 hover:border-teal-300 hover:bg-slate-50'
                     )}
                   >
@@ -465,64 +498,24 @@ export default function Prescricoes() {
                   </button>
                 );
               })}
-            </div>
 
-            {/* Specialty Filter Chips */}
-            <div className="space-y-1.5">
-              <div className="flex items-center justify-between">
-                <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-                  Especialidades {selectedSpecialty ? `· ${selectedSpecialty}` : ''}
-                </span>
-                <div className="flex items-center gap-2">
-                  {selectedSpecialty && (
-                    <button
-                      type="button"
-                      onClick={() => setSelectedSpecialty(null)}
-                      className="text-[11px] font-semibold text-teal-700 hover:underline"
-                    >
-                      Limpar área
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    onClick={() => setShowAllSpecialties((prev) => !prev)}
-                    className="inline-flex items-center gap-0.5 text-[11px] font-medium text-slate-500 hover:text-slate-700"
-                  >
-                    {showAllSpecialties ? (
-                      <>
-                        Ocultar <ChevronUp className="w-3 h-3" />
-                      </>
-                    ) : (
-                      <>
-                        Mostrar ({SPECIALTY_LIST.length}) <ChevronDown className="w-3 h-3" />
-                      </>
-                    )}
-                  </button>
-                </div>
-              </div>
-
-              {showAllSpecialties && (
-                <div className="flex flex-wrap gap-1.5">
-                  {SPECIALTY_LIST.map((spec) => {
-                    const active = selectedSpecialty === spec;
-                    return (
-                      <button
-                        key={spec}
-                        type="button"
-                        onClick={() => setSelectedSpecialty(active ? null : spec)}
-                        className={cn(
-                          'px-2.5 py-1 rounded-xl text-xs font-medium border transition-colors',
-                          active
-                            ? 'bg-teal-50 border-teal-500 text-teal-800 font-semibold'
-                            : 'bg-white border-slate-200 text-slate-700 hover:border-teal-300 hover:bg-slate-50'
-                        )}
-                      >
-                        {spec}
-                      </button>
-                    );
-                  })}
-                </div>
-              )}
+              <select
+                value={selectedSpecialty || ''}
+                onChange={(e) =>
+                  setSelectedSpecialty(
+                    (e.target.value || null) as PrescriptionSpecialty | null
+                  )
+                }
+                aria-label="Filtrar por área clínica"
+                className="h-7 rounded-lg border border-slate-200 bg-white px-2 text-xs font-medium text-slate-700 focus:outline-none focus:ring-2 focus:ring-teal-600 ml-auto"
+              >
+                <option value="">Área: Todas ({ALL_PRESCRIPTION_PROTOCOLS.length})</option>
+                {SPECIALTY_LIST.map((spec) => (
+                  <option key={spec} value={spec}>
+                    {spec}
+                  </option>
+                ))}
+              </select>
             </div>
           </div>
 
@@ -681,14 +674,21 @@ export default function Prescricoes() {
         {/* RIGHT COLUMN: Clinical Detail & Interactive Prescription Builder */}
         <div
           className={cn(
-            'lg:col-span-7 xl:col-span-7 space-y-4',
-            !mobileShowDetail ? 'hidden lg:block' : 'block'
+            'space-y-4',
+            embedded
+              ? !mobileShowDetail
+                ? 'hidden'
+                : 'block'
+              : cn(
+                  'lg:col-span-7 xl:col-span-7',
+                  !mobileShowDetail ? 'hidden lg:block' : 'block'
+                )
           )}
         >
           {activeProtocol && activeScenario && (
             <>
-              {/* Mobile back to list */}
-              <div className="lg:hidden">
+              {/* Back to protocol list */}
+              <div className={cn('flex items-center justify-between gap-2', embedded ? 'flex' : 'lg:hidden')}>
                 <Button
                   type="button"
                   variant="outline"
@@ -696,8 +696,25 @@ export default function Prescricoes() {
                   onClick={() => setMobileShowDetail(false)}
                   className="text-xs"
                 >
-                  <ChevronLeft className="w-4 h-4 mr-1" /> Voltar para a lista
+                  <ChevronLeft className="w-4 h-4 mr-1" /> Protocolos ({ALL_PRESCRIPTION_PROTOCOLS.length})
                 </Button>
+                {embedded && (
+                  <select
+                    value={activeProtocol.id}
+                    onChange={(e) => {
+                      const found = ALL_PRESCRIPTION_PROTOCOLS.find((p) => p.id === e.target.value);
+                      if (found) handleSelectProtocol(found);
+                    }}
+                    aria-label="Trocar protocolo rapidamente"
+                    className="h-8 rounded-lg border border-slate-200 bg-white px-2 text-xs text-slate-700 max-w-[230px]"
+                  >
+                    {ALL_PRESCRIPTION_PROTOCOLS.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.title} ({p.cid})
+                      </option>
+                    ))}
+                  </select>
+                )}
               </div>
 
               {/* Protocol Header Card */}
@@ -917,9 +934,10 @@ export default function Prescricoes() {
                             )
                           )
                         }
-                        className="h-7 px-2 text-xs text-teal-700"
+                        title="Opcional: marcar automaticamente os fármacos de 1ª escolha"
+                        className="h-7 px-2 text-xs text-teal-700 hover:bg-teal-50"
                       >
-                        Padrão
+                        Marcar 1ª linha
                       </Button>
                       <Button
                         type="button"

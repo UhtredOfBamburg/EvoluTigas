@@ -1,11 +1,24 @@
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useState, useRef } from 'react';
 import { Button, Textarea } from '@/components/ui';
-import { Paperclip, Send, Copy, FileText, AlertCircle, RefreshCw, Save, Trash2, Wand2, X } from 'lucide-react';
+import {
+  Paperclip,
+  Send,
+  Copy,
+  FileText,
+  RefreshCw,
+  Save,
+  Trash2,
+  Wand2,
+  X,
+  ArrowDownToLine,
+  FolderKanban,
+} from 'lucide-react';
 import { cn, copyToClipboard } from '@/lib/utils';
 import { prepareFilesSequentially } from '@/lib/fileToBase64';
 import { useAiGenerate } from '@/hooks/useAiGenerate';
 import { useToast } from '@/hooks/useToast';
 import { useLocalStorage } from '@/hooks/useLocalStorage';
+import { usePatientTabs } from '@/contexts/PatientTabsContext';
 import { postProcessTranscritorOutput } from '../../server/prompts';
 
 type Message = { role: 'user' | 'assistant', content: string, type?: 'image' | 'text' };
@@ -14,17 +27,21 @@ interface SavedFormat { id: string; label: string; format: string }
 
 const BATCH_SIZE = 8;
 
-export default function TranscritorExames() {
-  const [isSync, setIsSync] = useLocalStorage<boolean>('transcritor_sync_enabled', true);
-  const [syncedMessages, setSyncedMessages] = useLocalStorage<Message[]>('transcritor_mensagens_atuais', []);
-  const [syncedOutputFormat, setSyncedOutputFormat] = useLocalStorage<string>('transcritor_formato_atual', '');
-  const [localMessages, setLocalMessages] = useState<Message[]>(() => syncedMessages);
-  const [localOutputFormat, setLocalOutputFormat] = useState<string>(() => syncedOutputFormat);
+export interface TranscritorExamesProps {
+  embedded?: boolean;
+  onInsertedToAnamnese?: () => void;
+}
 
-  const messages = isSync ? syncedMessages : localMessages;
-  const setMessages = isSync ? setSyncedMessages : setLocalMessages;
-  const outputFormat = isSync ? syncedOutputFormat : localOutputFormat;
-  const setOutputFormat = isSync ? setSyncedOutputFormat : setLocalOutputFormat;
+export default function TranscritorExames({
+  embedded = false,
+  onInsertedToAnamnese,
+}: TranscritorExamesProps = {}) {
+  const { activeTab, setActiveExamMessages, appendToAnamnese, addTab } = usePatientTabs();
+  const [outputFormat, setOutputFormat] = useLocalStorage<string>('transcritor_formato_atual', '');
+  const [showEmbeddedOptions, setShowEmbeddedOptions] = useState(false);
+
+  const messages = activeTab.examMessages;
+  const setMessages = setActiveExamMessages;
 
   const [input, setInput] = useState('');
   const [mobileTab, setMobileTab] = useState<'chat' | 'options'>('chat');
@@ -32,13 +49,6 @@ export default function TranscritorExames() {
 
   const [savedSessions, setSavedSessions] = useLocalStorage<SavedSession[]>('transcricoes_salvas', []);
   const [savedFormats, setSavedFormats] = useLocalStorage<SavedFormat[]>('transcritor_formatos_salvos', []);
-
-  useEffect(() => {
-    if (isSync) {
-      setLocalMessages(syncedMessages);
-      setLocalOutputFormat(syncedOutputFormat);
-    }
-  }, [isSync, syncedMessages, syncedOutputFormat]);
 
   const { generate, loading: isLoading } = useAiGenerate();
   const { toast } = useToast();
@@ -187,9 +197,21 @@ export default function TranscritorExames() {
     setMessages([]);
   };
 
-  const handleNovoPaciente = () => {
-    setMessages([]);
-    toast('Novo paciente iniciado — histórico de exames limpo.', 'info');
+  const handleNovaAbaPaciente = () => {
+    const newTab = addTab();
+    toast(`Nova aba criada (${newTab.nome || 'Novo Paciente'}) com exames isolados.`, 'success');
+  };
+
+  const handleInserirNaAnamnese = () => {
+    const compiledText = getCompiledText();
+    if (!compiledText) {
+      toast('Nenhuma transcrição disponível para inserir ainda.', 'info');
+      return;
+    }
+    const capsBlock = `EXAMES COMPLEMENTARES:\n${compiledText.toUpperCase()}`;
+    appendToAnamnese(capsBlock);
+    toast('Exames inseridos em CAPS LOCK na Anamnese da aba!', 'success');
+    onInsertedToAnamnese?.();
   };
 
   const handleSalvarSessao = () => {
@@ -246,93 +268,115 @@ export default function TranscritorExames() {
 
   const assistantCount = messages.filter(m => m.role === 'assistant').length;
 
+  const patientBadgeLabel = activeTab.nome.trim()
+    ? `${activeTab.nome.trim()}${activeTab.prontuario.trim() ? ` · #${activeTab.prontuario.trim()}` : ''}`
+    : activeTab.prontuario.trim()
+    ? `Prontuário #${activeTab.prontuario.trim()}`
+    : 'Aba atual';
+
   return (
-    <div className="h-[calc(100dvh-3.5rem)] md:h-full flex flex-col -m-4 md:-m-8 overflow-hidden">
+    <div
+      className={
+        embedded
+          ? 'h-full min-h-[540px] flex flex-col overflow-hidden rounded-xl border border-[#E6E3DC] bg-white'
+          : 'h-[calc(100dvh-5rem)] flex flex-col overflow-hidden rounded-xl border border-[#E6E3DC] bg-white'
+      }
+    >
       {/* Top Header */}
-      <div className="bg-white border-b border-slate-200 px-3 py-2.5 sm:px-6 sm:py-3.5 flex flex-col gap-2.5 shrink-0">
+      <div className="bg-white border-b border-slate-200 px-3 py-2.5 sm:px-5 sm:py-3 flex flex-col gap-2 shrink-0">
         <div className="flex items-center justify-between gap-2 flex-wrap">
-          <div className="flex items-center gap-3 sm:gap-5 min-w-0">
-            <h1 className="text-base sm:text-xl font-bold text-slate-800 truncate">
-              Transcritor de Exames
+          <div className="flex items-center gap-2.5 min-w-0">
+            <h1 className={cn('font-bold text-slate-800 truncate', embedded ? 'text-sm sm:text-base' : 'text-base sm:text-xl')}>
+              Leitor de Exames
             </h1>
-            <label className="flex items-center gap-1.5 text-xs sm:text-sm text-slate-600 cursor-pointer shrink-0">
-              <input 
-                type="checkbox" 
-                checked={isSync} 
-                onChange={e => setIsSync(e.target.checked)}
-                className="rounded text-teal-600 focus:ring-teal-500" 
-              />
-              <span>Sincronizada</span>
-            </label>
+            <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium bg-teal-50 text-teal-800 border border-teal-200 truncate max-w-[180px]">
+              Aba: {patientBadgeLabel}
+            </span>
           </div>
 
-          <div className="flex items-center gap-1.5 sm:gap-2 w-full sm:w-auto justify-start sm:justify-end overflow-x-auto no-scrollbar">
+          <div className="flex items-center gap-1.5 w-full sm:w-auto justify-start sm:justify-end overflow-x-auto no-scrollbar">
+            {embedded && (
+              <Button
+                variant={showEmbeddedOptions ? 'default' : 'outline'}
+                size="sm"
+                className={cn(
+                  'gap-1 h-8 px-2.5 text-xs whitespace-nowrap shrink-0',
+                  showEmbeddedOptions ? 'bg-teal-700 text-white' : 'text-slate-700'
+                )}
+                onClick={() => setShowEmbeddedOptions((v) => !v)}
+              >
+                <FolderKanban className="w-3.5 h-3.5 shrink-0" />
+                <span>Formato & Salvos</span>
+              </Button>
+            )}
             <Button
               variant="outline"
-              className="text-slate-700 gap-1.5 h-8 sm:h-9 px-2.5 sm:px-3 text-xs whitespace-nowrap shrink-0"
+              className="text-slate-700 gap-1.5 h-8 px-2.5 text-xs whitespace-nowrap shrink-0"
               onClick={handleCompilar}
             >
               <Copy className="w-3.5 h-3.5 shrink-0" />
-              <span>COMPILAR ({assistantCount})</span>
+              <span>Copiar ({assistantCount})</span>
             </Button>
             <Button
               variant="outline"
-              className="text-slate-700 gap-1.5 h-8 sm:h-9 px-2.5 sm:px-3 text-xs whitespace-nowrap shrink-0"
+              className="text-slate-700 gap-1.5 h-8 px-2.5 text-xs whitespace-nowrap shrink-0"
               onClick={handleLimpar}
             >
               <Trash2 className="w-3.5 h-3.5 shrink-0" />
-              <span>LIMPAR</span>
+              <span>Limpar</span>
             </Button>
             <Button
               variant="outline"
-              className="text-teal-700 border-teal-200 hover:bg-teal-50 gap-1.5 h-8 sm:h-9 px-2.5 sm:px-3 text-xs whitespace-nowrap shrink-0"
+              className="text-teal-700 border-teal-200 hover:bg-teal-50 gap-1.5 h-8 px-2.5 text-xs whitespace-nowrap shrink-0"
               onClick={handleSalvarSessao}
             >
               <Save className="w-3.5 h-3.5 shrink-0" />
-              <span>SALVAR</span>
+              <span>Salvar</span>
             </Button>
           </div>
         </div>
 
-        {/* Mobile Segmented Tab Switcher (hidden on lg+) */}
-        <div className="grid grid-cols-2 gap-1 p-1 bg-slate-100 rounded-lg lg:hidden">
-          <button
-            type="button"
-            onClick={() => setMobileTab('chat')}
-            className={cn(
-              'py-1.5 px-3 rounded-md text-xs font-semibold transition-all flex items-center justify-center gap-1.5',
-              mobileTab === 'chat'
-                ? 'bg-white text-teal-700 shadow-2xs'
-                : 'text-slate-600 hover:text-slate-900'
-            )}
-          >
-            <FileText className="w-3.5 h-3.5 shrink-0" />
-            <span>Transcrever Exames</span>
-            {assistantCount > 0 && (
-              <span className="px-1.5 py-0.2 rounded-full bg-teal-100 text-teal-800 text-[10px] font-bold">
-                {assistantCount}
-              </span>
-            )}
-          </button>
-          <button
-            type="button"
-            onClick={() => setMobileTab('options')}
-            className={cn(
-              'py-1.5 px-3 rounded-md text-xs font-semibold transition-all flex items-center justify-center gap-1.5',
-              mobileTab === 'options'
-                ? 'bg-white text-teal-700 shadow-2xs'
-                : 'text-slate-600 hover:text-slate-900'
-            )}
-          >
-            <Wand2 className="w-3.5 h-3.5 shrink-0" />
-            <span>Formato & Salvos</span>
-            {savedSessions.length > 0 && (
-              <span className="px-1.5 py-0.2 rounded-full bg-slate-200 text-slate-700 text-[10px] font-bold">
-                {savedSessions.length}
-              </span>
-            )}
-          </button>
-        </div>
+        {/* Mobile / Embedded Segmented Tab Switcher */}
+        {!embedded && (
+          <div className="grid grid-cols-2 gap-1 p-1 bg-slate-100 rounded-lg lg:hidden">
+            <button
+              type="button"
+              onClick={() => setMobileTab('chat')}
+              className={cn(
+                'py-1.5 px-3 rounded-md text-xs font-semibold transition-all flex items-center justify-center gap-1.5',
+                mobileTab === 'chat'
+                  ? 'bg-white text-teal-700 shadow-2xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              )}
+            >
+              <FileText className="w-3.5 h-3.5 shrink-0" />
+              <span>Transcrever Exames</span>
+              {assistantCount > 0 && (
+                <span className="px-1.5 py-0.2 rounded-full bg-teal-100 text-teal-800 text-[10px] font-bold">
+                  {assistantCount}
+                </span>
+              )}
+            </button>
+            <button
+              type="button"
+              onClick={() => setMobileTab('options')}
+              className={cn(
+                'py-1.5 px-3 rounded-md text-xs font-semibold transition-all flex items-center justify-center gap-1.5',
+                mobileTab === 'options'
+                  ? 'bg-white text-teal-700 shadow-2xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              )}
+            >
+              <Wand2 className="w-3.5 h-3.5 shrink-0" />
+              <span>Formato & Salvos</span>
+              {savedSessions.length > 0 && (
+                <span className="px-1.5 py-0.2 rounded-full bg-slate-200 text-slate-700 text-[10px] font-bold">
+                  {savedSessions.length}
+                </span>
+              )}
+            </button>
+          </div>
+        )}
       </div>
 
       {/* Main Content Area */}
@@ -341,25 +385,44 @@ export default function TranscritorExames() {
         <div
           className={cn(
             'flex-1 flex flex-col min-w-0 bg-slate-50 relative',
-            mobileTab === 'chat' ? 'flex' : 'hidden lg:flex'
+            embedded
+              ? showEmbeddedOptions
+                ? 'hidden'
+                : 'flex'
+              : mobileTab === 'chat'
+              ? 'flex'
+              : 'hidden lg:flex'
           )}
         >
-          {/* Warning Banner */}
-          <div className="bg-teal-50 border-b border-teal-100 px-3 py-2 sm:px-6 sm:py-3 flex items-center justify-between gap-2 shrink-0">
-            <div className="flex items-center gap-2 text-teal-800 text-xs sm:text-sm min-w-0">
-              <AlertCircle className="w-4 h-4 text-teal-600 shrink-0" />
-              <span className="leading-snug">
-                Trocou de paciente? Use <strong className="font-bold">NOVO PACIENTE</strong> antes de enviar.
+          {/* Patient Tab Isolation & Direct Anamnese Action Bar */}
+          <div className="bg-teal-50/70 border-b border-teal-100 px-3 py-2 sm:px-4 flex items-center justify-between gap-2 flex-wrap shrink-0">
+            <div className="flex items-center gap-2 text-teal-900 text-xs min-w-0">
+              <span className="w-2 h-2 rounded-full bg-teal-600 shrink-0" />
+              <span className="leading-snug truncate">
+                Histórico isolado em <strong>{patientBadgeLabel}</strong>
               </span>
             </div>
-            <Button
-              variant="outline"
-              className="bg-white text-teal-700 border-teal-200 hover:bg-teal-50 gap-1.5 h-8 px-2.5 text-xs font-semibold whitespace-nowrap shrink-0"
-              onClick={handleNovoPaciente}
-            >
-              <RefreshCw className="w-3 h-3 shrink-0" />
-              <span>NOVO PACIENTE</span>
-            </Button>
+            <div className="flex items-center gap-1.5 flex-wrap">
+              <Button
+                type="button"
+                size="sm"
+                disabled={assistantCount === 0}
+                onClick={handleInserirNaAnamnese}
+                className="bg-teal-700 hover:bg-teal-800 text-white gap-1.5 h-7 px-2.5 text-[11px] font-semibold whitespace-nowrap shrink-0"
+              >
+                <ArrowDownToLine className="w-3 h-3 shrink-0" />
+                <span>Inserir na Anamnese (CAPS LOCK)</span>
+              </Button>
+              <Button
+                variant="outline"
+                className="bg-white text-teal-700 border-teal-200 hover:bg-teal-50 gap-1 h-7 px-2 text-[11px] font-semibold whitespace-nowrap shrink-0"
+                onClick={handleNovaAbaPaciente}
+                title="Abrir nova aba de paciente limpa sem apagar os exames desta aba"
+              >
+                <RefreshCw className="w-3 h-3 shrink-0" />
+                <span>+ Nova Aba</span>
+              </Button>
+            </div>
           </div>
 
           {/* Chat Messages */}
@@ -467,8 +530,15 @@ export default function TranscritorExames() {
         {/* Right Side: Options and Saved */}
         <div
           className={cn(
-            'w-full lg:w-80 bg-white lg:border-l border-slate-200 flex-col shrink-0 overflow-y-auto',
-            mobileTab === 'options' ? 'flex' : 'hidden lg:flex'
+            'bg-white flex-col shrink-0 overflow-y-auto',
+            embedded
+              ? showEmbeddedOptions
+                ? 'flex w-full'
+                : 'hidden'
+              : cn(
+                  'w-full lg:w-80 lg:border-l border-slate-200',
+                  mobileTab === 'options' ? 'flex' : 'hidden lg:flex'
+                )
           )}
         >
           <div className="p-4 border-b border-slate-200 space-y-4">
@@ -479,8 +549,11 @@ export default function TranscritorExames() {
               </div>
               <button
                 type="button"
-                onClick={() => setMobileTab('chat')}
-                className="lg:hidden text-xs font-semibold text-teal-600 hover:text-teal-700"
+                onClick={() => {
+                  setMobileTab('chat');
+                  setShowEmbeddedOptions(false);
+                }}
+                className={embedded ? 'text-xs font-semibold text-teal-700 hover:text-teal-800' : 'lg:hidden text-xs font-semibold text-teal-600 hover:text-teal-700'}
               >
                 Voltar aos exames →
               </button>

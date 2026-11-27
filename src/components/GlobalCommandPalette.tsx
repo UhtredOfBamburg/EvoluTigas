@@ -15,6 +15,7 @@ import {
 import { useEnfermariaPatients } from '@/hooks/useEnfermariaPatients';
 import { useFormTemplates } from '@/hooks/useFormTemplates';
 import { useLocalStorage } from '@/hooks/useLocalStorage';
+import { usePatientTabs } from '@/contexts/PatientTabsContext';
 import { ALL_PRESCRIPTION_PROTOCOLS } from '@/data/prescricoes';
 
 interface CommandItem {
@@ -22,6 +23,7 @@ interface CommandItem {
   title: string;
   subtitle: string;
   category:
+    | 'Abas de Pacientes'
     | 'Enfermaria'
     | 'Guia de Prescrições'
     | 'Calculadoras & DVA'
@@ -117,6 +119,7 @@ export function GlobalCommandPalette({
   const navigate = useNavigate();
   const { patients } = useEnfermariaPatients();
   const { templates } = useFormTemplates();
+  const { tabs, selectTab } = usePatientTabs();
   const [ambulatorioPacientes] = useLocalStorage<any[]>('evolutigas_ambulatorio_pacientes_v1', []);
 
   const [query, setQuery] = useState('');
@@ -133,6 +136,24 @@ export function GlobalCommandPalette({
 
   const allItems = useMemo<CommandItem[]>(() => {
     const items: CommandItem[] = [];
+
+    // 0. Abas de Pacientes Abertas no Estúdio Dual
+    tabs.forEach((tab, idx) => {
+      const label = tab.nome.trim() || `Paciente ${idx + 1}`;
+      items.push({
+        id: `ptab_${tab.id}`,
+        title: `Aba: ${label}${tab.prontuario ? ` (#${tab.prontuario})` : ''}`,
+        subtitle: `${tab.docs.length} documento(s) · Abrir no Estúdio Dual`,
+        category: 'Abas de Pacientes',
+        keywords: `${label} ${tab.prontuario || ''} ${tab.anamnese.slice(0, 120)} aba estudio paciente`,
+        icon: FileText,
+        onSelect: () => {
+          selectTab(tab.id);
+          navigate('/');
+          onClose();
+        },
+      });
+    });
 
     // 1. Pacientes da Enfermaria
     patients.forEach((p) => {
@@ -257,7 +278,7 @@ export function GlobalCommandPalette({
     );
 
     return items;
-  }, [patients, ambulatorioPacientes, templates, navigate, onClose]);
+  }, [tabs, selectTab, patients, ambulatorioPacientes, templates, navigate, onClose]);
 
   const filteredItems = useMemo(() => {
     const q = query.trim().toLowerCase();

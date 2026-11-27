@@ -4,6 +4,21 @@
   --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
 }
 
+:root {
+  --paper-bg: #F9F8F5;
+  --paper-surface: #FFFFFF;
+  --paper-subtle: #F3F1EC;
+  --paper-border: #E6E3DC;
+  --paper-border-strong: #CFCBC0;
+  --ink-primary: #17191C;
+  --ink-secondary: #525866;
+  --ink-muted: #7C828E;
+  --moss: #1F4E43;
+  --moss-hover: #173C33;
+  --moss-soft: #EEF4F2;
+  --moss-ink: #194238;
+}
+
 @layer base {
   html {
     font-family: var(--font-sans);
@@ -13,13 +28,63 @@
   }
 
   body {
-    background-color: #f8fafc;
-    color: #0f172a;
+    background-color: var(--paper-bg);
+    color: var(--ink-primary);
   }
 }
 
 .tabular-nums {
   font-variant-numeric: tabular-nums;
+}
+
+/* Harmonização Editorial Contido ("Tinta Hospitalar": #F9F8F5 papel + #1F4E43 musgo discreto) */
+html:not(.night-shift) .bg-slate-50 {
+  background-color: var(--paper-bg);
+}
+html:not(.night-shift) .bg-slate-100,
+html:not(.night-shift) .bg-slate-100\/70,
+html:not(.night-shift) .bg-slate-100\/80,
+html:not(.night-shift) .bg-slate-100\/90 {
+  background-color: var(--paper-subtle);
+}
+html:not(.night-shift) .border-slate-200,
+html:not(.night-shift) .border-slate-200\/80,
+html:not(.night-shift) .border-slate-200\/90,
+html:not(.night-shift) .border-slate-100 {
+  border-color: var(--paper-border);
+}
+
+html:not(.night-shift) .bg-teal-600 {
+  background-color: var(--moss);
+}
+html:not(.night-shift) .hover\:bg-teal-700:hover,
+html:not(.night-shift) .bg-teal-700 {
+  background-color: var(--moss-hover);
+}
+html:not(.night-shift) .bg-teal-50,
+html:not(.night-shift) .bg-teal-50\/40,
+html:not(.night-shift) .bg-teal-50\/50,
+html:not(.night-shift) .bg-teal-50\/60,
+html:not(.night-shift) .bg-teal-50\/70,
+html:not(.night-shift) .bg-teal-50\/75 {
+  background-color: var(--moss-soft);
+}
+html:not(.night-shift) .text-teal-700,
+html:not(.night-shift) .text-teal-800,
+html:not(.night-shift) .text-teal-900 {
+  color: var(--moss-ink);
+}
+html:not(.night-shift) .text-teal-600 {
+  color: var(--moss);
+}
+html:not(.night-shift) .border-teal-200,
+html:not(.night-shift) .border-teal-200\/70,
+html:not(.night-shift) .border-teal-200\/80,
+html:not(.night-shift) .border-teal-200\/90,
+html:not(.night-shift) .border-teal-300,
+html:not(.night-shift) .border-teal-300\/80,
+html:not(.night-shift) .border-teal-500 {
+  border-color: #BDD3CC;
 }
 
 /* Scrollbar discreta e limpa */
@@ -38,20 +103,31 @@
   background: rgba(100, 116, 139, 0.55);
 }
 
-/* Modo Plantão Noturno (Conforto Visual Hospitalar Completo) */
+/* Modo Plantão Noturno (Editorial Contido Escuro) */
 html.night-shift {
   color-scheme: dark;
-  --night-bg: #090f1d;
-  --night-surface: #0f172a;
-  --night-surface-subtle: #131e33;
-  --night-surface-hover: #1b2842;
-  --night-border: #1e293b;
+  --night-bg: #0E1116;
+  --night-surface: #151A22;
+  --night-surface-subtle: #1C222D;
+  --night-surface-hover: #242C3A;
+  --night-border: #28303E;
+  --paper-bg: #0E1116;
+  --paper-surface: #151A22;
+  --paper-subtle: #1C222D;
+  --paper-border: #28303E;
+  --ink-primary: #ECEFF4;
+  --ink-secondary: #B3BDCC;
+  --ink-muted: #7E899B;
+  --moss: #2C7A67;
+  --moss-hover: #36937C;
+  --moss-soft: rgba(44, 122, 103, 0.16);
+  --moss-ink: #7EE2C9;
 }
 
 html.night-shift body,
 html.night-shift .bg-slate-50 {
   background-color: var(--night-bg) !important;
-  color: #e2e8f0 !important;
+  color: #ECEFF4 !important;
 }
 
 html.night-shift .bg-slate-50\/50,
@@ -64,7 +140,7 @@ html.night-shift .bg-slate-100\/80,
 html.night-shift .bg-slate-100\/90,
 html.night-shift .bg-slate-100\/95 {
   background-color: var(--night-surface-subtle) !important;
-  color: #cbd5e1 !important;
+  color: #CBD5E1 !important;
 }
 
 html.night-shift .bg-white,
@@ -72,12 +148,11 @@ html.night-shift .bg-white\/80,
 html.night-shift .bg-white\/90,
 html.night-shift .bg-white\/95 {
   background-color: var(--night-surface) !important;
-  color: #f1f5f9 !important;
+  color: #ECEFF4 !important;
 }
 
-/* Gradientes claros que estouravam brilho no modo noturno */
 html.night-shift [class*="bg-gradient-to-"] {
-  background-image: linear-gradient(135deg, #111c30 0%, #0f172a 100%) !important;
+  background-image: linear-gradient(135deg, #161E29 0%, #11161E 100%) !important;
 }
 
 html.night-shift .border-slate-100,
@@ -97,20 +172,19 @@ html.night-shift .divide-slate-200 > :not([hidden]) ~ :not([hidden]) {
 html.night-shift .text-slate-950,
 html.night-shift .text-slate-900,
 html.night-shift .text-slate-800 {
-  color: #f1f5f9 !important;
+  color: #ECEFF4 !important;
 }
 
 html.night-shift .text-slate-700,
 html.night-shift .text-slate-600 {
-  color: #cbd5e1 !important;
+  color: #B8C2CF !important;
 }
 
 html.night-shift .text-slate-500,
 html.night-shift .text-slate-400 {
-  color: #94a3b8 !important;
+  color: #8492A6 !important;
 }
 
-/* Superfícies coloridas suaves (teal, blue, indigo, emerald, purple, amber, red, rose, orange, cyan) */
 html.night-shift .bg-teal-50,
 html.night-shift .bg-teal-50\/40,
 html.night-shift .bg-teal-50\/50,
@@ -118,14 +192,18 @@ html.night-shift .bg-teal-50\/60,
 html.night-shift .bg-teal-50\/70,
 html.night-shift .bg-teal-50\/75,
 html.night-shift .bg-teal-100 {
-  background-color: rgba(13, 148, 136, 0.16) !important;
-  color: #5eead4 !important;
+  background-color: rgba(44, 122, 103, 0.18) !important;
+  color: #7EE2C9 !important;
+}
+html.night-shift .bg-teal-600 {
+  background-color: #2C7A67 !important;
 }
 html.night-shift .text-teal-950,
 html.night-shift .text-teal-900,
 html.night-shift .text-teal-800,
-html.night-shift .text-teal-700 {
-  color: #5eead4 !important;
+html.night-shift .text-teal-700,
+html.night-shift .text-teal-600 {
+  color: #7EE2C9 !important;
 }
 html.night-shift .border-teal-100,
 html.night-shift .border-teal-200,
@@ -135,7 +213,7 @@ html.night-shift .border-teal-200\/90,
 html.night-shift .border-teal-300,
 html.night-shift .border-teal-300\/80,
 html.night-shift .border-teal-300\/90 {
-  border-color: rgba(45, 212, 191, 0.3) !important;
+  border-color: rgba(126, 226, 201, 0.28) !important;
 }
 
 html.night-shift .bg-blue-50,
@@ -249,14 +327,14 @@ html.night-shift .border-rose-200 {
 html.night-shift input:not([type="checkbox"]):not([type="radio"]),
 html.night-shift textarea,
 html.night-shift select {
-  background-color: #0b1324 !important;
-  color: #f1f5f9 !important;
-  border-color: #263449 !important;
+  background-color: #0E141E !important;
+  color: #ECEFF4 !important;
+  border-color: #28303E !important;
 }
 
 html.night-shift input::placeholder,
 html.night-shift textarea::placeholder {
-  color: #64748b !important;
+  color: #6B778C !important;
 }
 
 html.night-shift .hover\:bg-slate-50:hover,
@@ -268,31 +346,26 @@ html.night-shift .hover\:bg-indigo-50:hover {
   background-color: var(--night-surface-hover) !important;
 }
 
-/* Modo Compacto para Fichas Clínicas (Enfermaria e Ambulatório) */
+/* Modo Compacto para Fichas Clínicas */
 .compact-clinical-form .space-y-6 {
   row-gap: 0.75rem;
 }
-
 .compact-clinical-form .space-y-6 > :not([hidden]) ~ :not([hidden]) {
   margin-top: 0.75rem !important;
 }
-
 .compact-clinical-form .space-y-4 > :not([hidden]) ~ :not([hidden]) {
   margin-top: 0.5rem !important;
 }
-
 .compact-clinical-form .p-6,
 .compact-clinical-form .p-5,
 .compact-clinical-form .p-4 {
   padding: 0.75rem !important;
 }
-
 .compact-clinical-form .py-3 {
   padding-top: 0.5rem !important;
   padding-bottom: 0.5rem !important;
 }
 
-/* Portal de Impressão Direta de PDF (Evita página em branco no Chrome, Safari e iOS) */
 @media screen {
   #pdf-print-portal {
     position: fixed;
@@ -303,6 +376,22 @@ html.night-shift .hover\:bg-indigo-50:hover {
     overflow: hidden;
     pointer-events: none;
   }
+}
+
+html.night-shift .bg-\[\#F9F8F5\],
+html.night-shift .bg-\[\#FDFCF9\] {
+  background-color: var(--night-bg) !important;
+  color: #ECEFF4 !important;
+}
+html.night-shift .bg-\[\#F4F2EC\],
+html.night-shift .bg-\[\#EFECE5\],
+html.night-shift .bg-\[\#EBE7DD\]\/80 {
+  background-color: var(--night-surface-subtle) !important;
+  color: #CBD5E1 !important;
+}
+html.night-shift .border-\[\#E6E3DC\],
+html.night-shift .border-\[\#CFC9BE\] {
+  border-color: var(--night-border) !important;
 }
 
 @media print {
@@ -317,11 +406,9 @@ html.night-shift .hover\:bg-indigo-50:hover {
     -webkit-print-color-adjust: exact !important;
     print-color-adjust: exact !important;
   }
-
   body.has-pdf-print-portal #root {
     display: none !important;
   }
-
   body.has-pdf-print-portal #pdf-print-portal {
     position: static !important;
     display: block !important;
@@ -332,7 +419,6 @@ html.night-shift .hover\:bg-indigo-50:hover {
     padding: 0 !important;
     background: #ffffff !important;
   }
-
   body.has-pdf-print-portal #pdf-print-portal .pdf-print-page {
     display: flex !important;
     align-items: center !important;
@@ -347,12 +433,10 @@ html.night-shift .hover\:bg-indigo-50:hover {
     page-break-inside: avoid !important;
     break-inside: avoid !important;
   }
-
   body.has-pdf-print-portal #pdf-print-portal .pdf-print-page:last-child {
     page-break-after: auto !important;
     break-after: auto !important;
   }
-
   body.has-pdf-print-portal #pdf-print-portal .pdf-print-page img {
     display: block !important;
     width: 100% !important;
@@ -361,4 +445,3 @@ html.night-shift .hover\:bg-indigo-50:hover {
     margin: 0 auto !important;
   }
 }
-

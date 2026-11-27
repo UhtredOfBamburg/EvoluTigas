@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { getActiveUserIdFromStorage } from '@/contexts/UserContext';
 import { db } from '@/lib/firebase';
 import { doc, getDoc, onSnapshot, setDoc } from 'firebase/firestore';
@@ -50,7 +50,12 @@ export function readScopedLocalStorage<T>(rawKey: string, fallbackValue: T): T {
   }
 }
 
-export function writeScopedLocalStorage<T>(rawKey: string, value: T, syncFirestore = true): void {
+export function writeScopedLocalStorage<T>(
+  rawKey: string,
+  value: T,
+  syncFirestore = true,
+  senderId?: string
+): void {
   if (typeof window === 'undefined') return;
   try {
     const currentUid = getActiveUserIdFromStorage();
@@ -67,7 +72,7 @@ export function writeScopedLocalStorage<T>(rawKey: string, value: T, syncFiresto
 
     window.dispatchEvent(
       new CustomEvent('evolutigas-storage-sync', {
-        detail: { rawKey, targetKey },
+        detail: { rawKey, targetKey, senderId },
       })
     );
 
@@ -248,6 +253,7 @@ export function subscribeWorkspaceFromCloud(userId: string): () => void {
 export function useLocalStorage<T>(key: string, initialValue: T) {
   const [activeUserId, setActiveUserId] = useState<string | null>(() => getActiveUserIdFromStorage());
   const scopedKey = resolveScopedStorageKey(key, activeUserId);
+  const instanceId = useRef<string>(`ls_${Math.random().toString(36).slice(2, 9)}`).current;
 
   const readValue = useCallback((): T => {
     return readScopedLocalStorage<T>(key, initialValue);
@@ -255,23 +261,34 @@ export function useLocalStorage<T>(key: string, initialValue: T) {
   }, [key, activeUserId]);
 
   const [value, setValue] = useState<T>(readValue);
+  const latestValueRef = useRef<T>(value);
+
+  useEffect(() => {
+    latestValueRef.current = value;
+  }, [value]);
 
   // Re-read when the key or the logged-in classmate changes
   useEffect(() => {
-    setValue(readValue());
+    const nextVal = readValue();
+    latestValueRef.current = nextVal;
+    setValue(nextVal);
   }, [scopedKey, readValue]);
 
   useEffect(() => {
     const handleUserChange = () => {
       const nextUid = getActiveUserIdFromStorage();
       setActiveUserId(nextUid);
-      setValue(readScopedLocalStorage<T>(key, initialValue));
+      const nextVal = readScopedLocalStorage<T>(key, initialValue);
+      latestValueRef.current = nextVal;
+      setValue(nextVal);
     };
 
     const handleSameTabSync = (e: Event) => {
-      const custom = e as CustomEvent<{ rawKey?: string }>;
-      if (custom.detail?.rawKey === key) {
-        setValue(readScopedLocalStorage<T>(key, initialValue));
+      const custom = e as CustomEvent<{ rawKey?: string; senderId?: string }>;
+      if (custom.detail?.rawKey === key && custom.detail?.senderId !== instanceId) {
+        const nextVal = readScopedLocalStorage<T>(key, initialValue);
+        latestValueRef.current = nextVal;
+        setValue(nextVal);
       }
     };
 
@@ -282,17 +299,16 @@ export function useLocalStorage<T>(key: string, initialValue: T) {
       window.removeEventListener('evolutigas-storage-sync', handleSameTabSync);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [key]);
+  }, [key, instanceId]);
 
   const setStoredValue = useCallback(
     (next: T | ((prev: T) => T)) => {
-      setValue((prev) => {
-        const resolved = next instanceof Function ? next(prev) : next;
-        writeScopedLocalStorage(key, resolved, true);
-        return resolved;
-      });
+      const resolved = next instanceof Function ? next(latestValueRef.current) : next;
+      latestValueRef.current = resolved;
+      setValue(resolved);
+      writeScopedLocalStorage(key, resolved, true, instanceId);
     },
-    [key]
+    [key, instanceId]
   );
 
   return [value, setStoredValue] as const;
