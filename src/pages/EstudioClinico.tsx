@@ -4,6 +4,7 @@ import {
   FileText,
   ScanText,
   BookOpenCheck,
+  Calculator,
   Maximize2,
   Minimize2,
   ChevronDown,
@@ -30,9 +31,10 @@ import { GoogleDocsConnector } from '@/components/GoogleDocsConnector';
 import Formularios from '@/pages/Formularios';
 import TranscritorExames from '@/pages/TranscritorExames';
 import Prescricoes from '@/pages/Prescricoes';
+import Calculadoras from '@/pages/Calculadoras';
 import type { GoogleDocExtracted } from '@/lib/googleDocs';
 
-type LeftMode = 'anamnese' | 'exames' | 'prescricoes';
+type LeftMode = 'anamnese' | 'exames' | 'prescricoes' | 'calculadoras';
 type ExpandSide = 'none' | 'left' | 'right';
 type MobilePane = 'left' | 'right';
 
@@ -571,13 +573,13 @@ export default function EstudioClinico() {
             )}
           </div>
 
-          {/* Left Pane Segmented Sub-Tab Switcher Editorial em linha: Anamnese | Leitor Exames | Guia Prescrições */}
-          <div className="flex items-center gap-4 border-b border-[#E6E3DC] px-1">
+          {/* Left Pane Segmented Sub-Tab Switcher Editorial em linha: Anamnese | Leitor Exames | Guia Prescrições | Calculadoras */}
+          <div className="flex items-center gap-3.5 border-b border-[#E6E3DC] px-1 overflow-x-auto no-scrollbar">
             <button
               type="button"
               onClick={() => setLeftMode('anamnese')}
               className={cn(
-                'pb-2 text-xs font-semibold transition-colors flex items-center gap-1.5 border-b-2 -mb-[1px]',
+                'pb-2 text-xs font-semibold transition-colors flex items-center gap-1.5 border-b-2 -mb-[1px] whitespace-nowrap shrink-0',
                 leftMode === 'anamnese'
                   ? 'border-teal-700 text-teal-900'
                   : 'border-transparent text-slate-500 hover:text-slate-900'
@@ -590,7 +592,7 @@ export default function EstudioClinico() {
               type="button"
               onClick={() => setLeftMode('exames')}
               className={cn(
-                'pb-2 text-xs font-semibold transition-colors flex items-center gap-1.5 border-b-2 -mb-[1px]',
+                'pb-2 text-xs font-semibold transition-colors flex items-center gap-1.5 border-b-2 -mb-[1px] whitespace-nowrap shrink-0',
                 leftMode === 'exames'
                   ? 'border-teal-700 text-teal-900'
                   : 'border-transparent text-slate-500 hover:text-slate-900'
@@ -608,7 +610,7 @@ export default function EstudioClinico() {
               type="button"
               onClick={() => setLeftMode('prescricoes')}
               className={cn(
-                'pb-2 text-xs font-semibold transition-colors flex items-center gap-1.5 border-b-2 -mb-[1px]',
+                'pb-2 text-xs font-semibold transition-colors flex items-center gap-1.5 border-b-2 -mb-[1px] whitespace-nowrap shrink-0',
                 leftMode === 'prescricoes'
                   ? 'border-teal-700 text-teal-900'
                   : 'border-transparent text-slate-500 hover:text-slate-900'
@@ -616,6 +618,19 @@ export default function EstudioClinico() {
             >
               <BookOpenCheck className="w-3.5 h-3.5" />
               <span>Guia de Prescrições (62)</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setLeftMode('calculadoras')}
+              className={cn(
+                'pb-2 text-xs font-semibold transition-colors flex items-center gap-1.5 border-b-2 -mb-[1px] whitespace-nowrap shrink-0',
+                leftMode === 'calculadoras'
+                  ? 'border-teal-700 text-teal-900'
+                  : 'border-transparent text-slate-500 hover:text-slate-900'
+              )}
+            >
+              <Calculator className="w-3.5 h-3.5" />
+              <span>Calculadoras</span>
             </button>
           </div>
 
@@ -821,11 +836,13 @@ export default function EstudioClinico() {
               embedded
               onInsertedToAnamnese={() => setLeftMode('anamnese')}
             />
-          ) : (
+          ) : leftMode === 'prescricoes' ? (
             <Prescricoes
               embedded
               onSentToFormularios={() => setMobilePane('right')}
             />
+          ) : (
+            <Calculadoras embedded />
           )}
         </section>
 

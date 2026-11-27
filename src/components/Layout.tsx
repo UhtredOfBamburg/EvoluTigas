@@ -106,19 +106,22 @@ export default function Layout() {
     { to: '/formularios', icon: FileText, label: 'Formulários', mobileLabel: 'PDFs' },
     { to: '/prescricoes', icon: BookOpenCheck, label: 'Prescrições', mobileLabel: 'Guias' },
     { to: '/transcritor', icon: ScanText, label: 'Exames', mobileLabel: 'Exames' },
+    { to: '/calculadoras', icon: Calculator, label: 'Calculadoras', mobileLabel: 'Calcs' },
   ];
 
   const optionalModules = [
     { to: '/enfermaria', icon: Activity, label: 'Enfermaria', desc: 'Censo e evolução por leito' },
     { to: '/ambulatorio', icon: Stethoscope, label: 'Ambulatório', desc: 'Lista de retorno e notas' },
-    { to: '/calculadoras', icon: Calculator, label: 'Calculadoras & DVA', desc: 'CKD-EPI, escores e drogas' },
     { to: '/ai-tools', icon: Bot, label: 'Redação IA', desc: 'Adaptador e sumário de alta' },
     { to: '/formularios/novo', icon: Plus, label: 'Importar Novo PDF', desc: 'Mapear campos em PDF oficial' },
     { to: '/dashboard', icon: LayoutGrid, label: 'Menu Inicial Clássico', desc: 'Visão geral de atalhos' },
   ];
 
   const mobileBottomNav = [
-    ...primaryNav,
+    { to: '/', icon: Columns2, label: 'Estúdio Dual', mobileLabel: 'Estúdio' },
+    { to: '/formularios', icon: FileText, label: 'Formulários', mobileLabel: 'PDFs' },
+    { to: '/prescricoes', icon: BookOpenCheck, label: 'Prescrições', mobileLabel: 'Guias' },
+    { to: '/calculadoras', icon: Calculator, label: 'Calculadoras', mobileLabel: 'Calcs' },
     { to: '/enfermaria', icon: Activity, label: 'Enfermaria', mobileLabel: 'Enferm.' },
   ];
 
@@ -199,7 +202,7 @@ export default function Layout() {
                   )}
                 >
                   <span className="xl:hidden">Módulos</span>
-                  <span className="hidden xl:inline">Enfermaria · Amb · Calcs</span>
+                  <span className="hidden xl:inline">Enfermaria · Amb</span>
                   <ChevronDown className={cn('w-3.5 h-3.5 transition-transform', isModulesOpen && 'rotate-180')} />
                 </button>
 

@@ -61,7 +61,11 @@ const CALCULATOR_TABS: CalcTabItem[] = [
   { id: 'ig', label: 'Idade Gestacional', category: 'ambulatorio' },
 ];
 
-export default function Calculadoras() {
+export interface CalculadorasProps {
+  embedded?: boolean;
+}
+
+export default function Calculadoras({ embedded = false }: CalculadorasProps = {}) {
   const location = useLocation();
   const [activeTab, setActiveTab] = useState('funcao-renal');
   const [categoryFilter, setCategoryFilter] = useState<'todas' | 'plantao' | 'ambulatorio'>('todas');
@@ -95,6 +99,68 @@ export default function Calculadoras() {
       default: return <FuncaoRenalCalculator />;
     }
   };
+
+  if (embedded) {
+    const quickShortcuts = [
+      { id: 'funcao-renal', short: 'CKD-EPI' },
+      { id: 'escores-gravidade', short: 'Escores' },
+      { id: 'eletrolitos', short: 'Na+ / AG' },
+      { id: 'guia-dva', short: 'DVA mL/h' },
+      { id: 'child-pugh', short: 'Child' },
+      { id: 'cha2ds2-va', short: 'CHA₂DS₂' },
+    ];
+
+    return (
+      <div className="rounded-xl border border-[#E6E3DC] bg-white overflow-hidden">
+        <div className="px-3 py-2.5 border-b border-[#E6E3DC] bg-[#FAF9F6] space-y-2">
+          <div className="flex items-center justify-between gap-2 flex-wrap">
+            <select
+              value={activeTab}
+              onChange={(e) => setActiveTab(e.target.value)}
+              aria-label="Selecionar calculadora médica"
+              className="flex-1 min-w-[200px] h-8 rounded-md border border-[#E6E3DC] bg-white px-2.5 text-xs font-semibold text-slate-800 focus:outline-none focus:ring-2 focus:ring-teal-600"
+            >
+              {CALCULATOR_TABS.map((t) => (
+                <option key={t.id} value={t.id}>
+                  {t.label}
+                </option>
+              ))}
+            </select>
+
+            <div className="flex items-center gap-1 flex-wrap">
+              {quickShortcuts.map((q) => (
+                <button
+                  key={q.id}
+                  type="button"
+                  onClick={() => setActiveTab(q.id)}
+                  className={`px-2 py-1 rounded-md text-[11px] font-semibold transition-colors ${
+                    activeTab === q.id
+                      ? 'bg-teal-700 text-white'
+                      : 'bg-white border border-[#E6E3DC] text-slate-600 hover:bg-[#F4F2EC]'
+                  }`}
+                >
+                  {q.short}
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+
+        <div className="p-3 sm:p-4 max-h-[calc(100vh-300px)] overflow-y-auto custom-scrollbar">
+          <Suspense
+            fallback={
+              <div className="py-10 flex items-center justify-center text-slate-400 gap-2 text-xs">
+                <Loader2 className="w-4 h-4 animate-spin text-teal-600" />
+                <span>Carregando calculadora...</span>
+              </div>
+            }
+          >
+            {renderCalculator()}
+          </Suspense>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-6 max-w-7xl mx-auto pb-12">
