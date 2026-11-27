@@ -1019,11 +1019,12 @@ export default function Formularios({ embedded = false, isExpanded = false }: Fo
 
   return (
     <div className={embedded ? 'space-y-3 pb-2' : 'space-y-4 max-w-[1400px] mx-auto pb-6'}>
-      {/* Patient Multi-Doc Drafts Bar (Receitas, Encaminhamentos, AIH salvos nesta aba) */}
-      <div className="rounded-xl border border-[#E6E3DC] bg-white px-3 py-2 shadow-2xs space-y-2">
-        <div className="flex items-center justify-between gap-2 flex-wrap">
+      {/* Cabeçalho Unificado Editorial Contido (Docs da aba + Seletor de Molde sem caixas empilhadas) */}
+      <div className="rounded-xl border border-[#E6E3DC] bg-white overflow-hidden divide-y divide-[#E6E3DC]">
+        {/* Linha 1: Documentos salvos nesta aba */}
+        <div className="px-3 py-2 flex items-center justify-between gap-2 flex-wrap">
           <div className="flex items-center gap-1.5 min-w-0 flex-wrap flex-1">
-            <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 shrink-0 mr-1">
+            <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 shrink-0 mr-0.5">
               Docs ({activeTab.docs.length}):
             </span>
             {activeTab.docs.map((docItem) => {
@@ -1032,10 +1033,10 @@ export default function Formularios({ embedded = false, isExpanded = false }: Fo
               return (
                 <div
                   key={docItem.id}
-                  className={`group inline-flex items-center gap-1 rounded-lg border text-xs transition-colors shrink-0 ${
+                  className={`group inline-flex items-center gap-1 rounded-md text-xs transition-colors shrink-0 ${
                     isDocActive
-                      ? 'bg-teal-700 text-white border-teal-700 shadow-2xs'
-                      : 'bg-slate-50 text-slate-700 border-slate-200 hover:border-teal-300 hover:bg-teal-50/50'
+                      ? 'bg-teal-700 text-white'
+                      : 'bg-[#F4F2EC] text-slate-700 hover:bg-[#EAE6DC]'
                   }`}
                 >
                   {isRenaming ? (
@@ -1059,7 +1060,7 @@ export default function Formularios({ embedded = false, isExpanded = false }: Fo
                         }
                         setEditingDocTitleId(null);
                       }}
-                      className="h-6 w-32 px-2 text-xs bg-white text-slate-900 rounded border border-teal-400 focus:outline-none"
+                      className="h-6 w-32 px-2 text-xs bg-white text-slate-900 rounded border border-teal-500 focus:outline-none"
                     />
                   ) : (
                     <button
@@ -1072,7 +1073,7 @@ export default function Formularios({ embedded = false, isExpanded = false }: Fo
                         }
                       }}
                       title="Clique para alternar; duplo clique para renomear"
-                      className="px-2.5 py-1 font-medium max-w-[170px] truncate"
+                      className="px-2.5 py-1 font-medium max-w-[175px] truncate"
                     >
                       {docItem.title}
                     </button>
@@ -1097,7 +1098,7 @@ export default function Formularios({ embedded = false, isExpanded = false }: Fo
                         e.stopPropagation();
                         deleteDoc(docItem.id);
                       }}
-                      className={`pr-1.5 pl-0.5 opacity-70 hover:opacity-100 ${
+                      className={`pr-1.5 pl-0.5 opacity-65 hover:opacity-100 ${
                         isDocActive ? 'text-white/90 hover:text-white' : 'text-slate-400 hover:text-red-600'
                       }`}
                       title="Remover documento desta aba"
@@ -1110,13 +1111,13 @@ export default function Formularios({ embedded = false, isExpanded = false }: Fo
             })}
           </div>
 
-          <div className="flex items-center gap-1 flex-wrap">
+          <div className="flex items-center gap-0.5 flex-wrap">
             {quickDocTemplates.map((qd) => (
               <button
                 key={qd.type}
                 type="button"
                 onClick={() => handleCreateQuickDoc(qd.type)}
-                className="px-2 py-1 rounded-md text-[11px] font-semibold border border-dashed border-slate-300 bg-white text-slate-600 hover:border-teal-500 hover:text-teal-800 hover:bg-teal-50/40 transition-colors whitespace-nowrap"
+                className="px-2 py-1 rounded-md text-[11px] font-semibold text-teal-800 hover:bg-[#F4F2EC] transition-colors whitespace-nowrap"
                 title={`Adicionar novo rascunho de ${qd.label.replace('+ ', '')} para este paciente`}
               >
                 {qd.label}
@@ -1124,19 +1125,17 @@ export default function Formularios({ embedded = false, isExpanded = false }: Fo
             ))}
           </div>
         </div>
-      </div>
 
-      {/* Top Header & Form Selector Bar */}
-      <div className="flex flex-col gap-3">
+        {/* Linha 2: Seletor do Molde + Ferramentas sem duplicar pílulas */}
         {embedded ? (
-          <div className="flex items-center justify-between gap-2 flex-wrap bg-white rounded-xl border border-[#E6E3DC] px-3 py-2 shadow-2xs">
+          <div className="px-3 py-2 flex items-center justify-between gap-2 flex-wrap bg-[#FAF9F6]">
             <div className="flex items-center gap-2 min-w-[200px] flex-1">
               <FileText className="w-4 h-4 text-teal-700 shrink-0" />
               <select
                 value={formType}
                 onChange={(e) => handleSwitchTemplate(e.target.value)}
                 aria-label="Selecionar molde do formulário"
-                className="h-8 flex-1 min-w-[180px] rounded-lg border border-slate-200 bg-slate-50/70 px-2.5 text-xs font-semibold text-slate-800 focus:outline-none focus:ring-2 focus:ring-teal-600"
+                className="h-8 flex-1 min-w-[180px] rounded-md border border-[#E6E3DC] bg-white px-2.5 text-xs font-semibold text-slate-800 focus:outline-none focus:ring-2 focus:ring-teal-600"
               >
                 {templates.map((t) => (
                   <option key={t.id} value={t.id}>
@@ -1148,7 +1147,7 @@ export default function Formularios({ embedded = false, isExpanded = false }: Fo
 
             <div className="flex items-center gap-1.5 flex-wrap">
               {isDualCompact && (
-                <div className="inline-flex items-center p-0.5 rounded-lg bg-slate-100 border border-slate-200">
+                <div className="inline-flex items-center p-0.5 rounded-md bg-[#EFECE5] border border-[#E6E3DC]">
                   {(
                     [
                       { id: 'split', label: 'Tudo' },
@@ -1160,9 +1159,9 @@ export default function Formularios({ embedded = false, isExpanded = false }: Fo
                       key={mode.id}
                       type="button"
                       onClick={() => setEmbeddedView(mode.id)}
-                      className={`px-2 py-1 rounded-md text-[11px] font-semibold transition-colors ${
+                      className={`px-2 py-0.5 rounded text-[11px] font-semibold transition-colors ${
                         embeddedView === mode.id
-                          ? 'bg-white text-teal-800 shadow-2xs'
+                          ? 'bg-white text-teal-900'
                           : 'text-slate-600 hover:text-slate-900'
                       }`}
                     >
@@ -1173,21 +1172,19 @@ export default function Formularios({ embedded = false, isExpanded = false }: Fo
               )}
 
               {activeTemplate && (
-                <Button
-                  variant="outline"
-                  size="sm"
+                <button
+                  type="button"
                   onClick={handleCustomizeTemplateBoxes}
-                  className="h-8 text-[11px] px-2 border-slate-200 text-slate-700 hover:bg-slate-100"
+                  className="h-8 px-2.5 rounded-md border border-[#E6E3DC] bg-white text-[11px] font-medium text-slate-700 hover:bg-[#F4F2EC] inline-flex items-center gap-1 transition-colors"
                   title="Ajustar posição das caixas neste PDF"
                 >
-                  <SlidersHorizontal className="w-3.5 h-3.5 mr-1 text-teal-600" />
+                  <SlidersHorizontal className="w-3.5 h-3.5 text-teal-700" />
                   Caixas
-                </Button>
+                </button>
               )}
 
-              <Button
-                variant="outline"
-                size="sm"
+              <button
+                type="button"
                 onClick={() => {
                   if (isManagingTemplates && templatesPanelTab === 'meus') {
                     setIsManagingTemplates(false);
@@ -1196,34 +1193,34 @@ export default function Formularios({ embedded = false, isExpanded = false }: Fo
                     setIsManagingTemplates(true);
                   }
                 }}
-                className={`h-8 text-[11px] px-2 border-slate-200 ${
+                className={`h-8 px-2.5 rounded-md border text-[11px] font-medium inline-flex items-center gap-1 transition-colors ${
                   isManagingTemplates
-                    ? 'bg-teal-50 text-teal-800 border-teal-300'
-                    : 'text-slate-700 hover:bg-slate-100'
+                    ? 'bg-teal-50 text-teal-900 border-teal-300'
+                    : 'bg-white border-[#E6E3DC] text-slate-700 hover:bg-[#F4F2EC]'
                 }`}
               >
-                <FolderKanban className="w-3.5 h-3.5 mr-1 text-teal-600" />
+                <FolderKanban className="w-3.5 h-3.5 text-teal-700" />
                 Moldes ({templates.length})
-              </Button>
+              </button>
 
-              <Button
-                size="sm"
+              <button
+                type="button"
                 onClick={() => navigate('/formularios/novo')}
-                className="h-8 text-[11px] px-2.5 bg-teal-600 hover:bg-teal-700 text-white"
+                className="h-8 px-2.5 rounded-md text-[11px] font-semibold bg-teal-700 hover:bg-teal-800 text-white inline-flex items-center gap-1 transition-colors"
               >
-                <Plus className="w-3.5 h-3.5 mr-1" />
+                <Plus className="w-3.5 h-3.5" />
                 + PDF
-              </Button>
+              </button>
             </div>
           </div>
         ) : (
-        <div className="flex items-center justify-between flex-wrap gap-3">
+        <div className="px-4 py-3 flex items-center justify-between flex-wrap gap-3 bg-[#FAF9F6]">
           <div>
-            <h1 className="text-2xl font-bold tracking-tight text-slate-900">
+            <h1 className="text-xl font-bold tracking-tight text-slate-900">
               {activeTemplate ? activeTemplate.name : 'Central de Formulários'}
             </h1>
             <p className="text-slate-500 text-xs mt-0.5">
-              Preenchimento inteligente sobre o PDF original com visualização nativa em tempo real.
+              Preenchimento inteligente sobre o PDF original com visualização ao vivo.
             </p>
           </div>
           <div className="flex items-center gap-2 flex-wrap">
@@ -1232,10 +1229,10 @@ export default function Formularios({ embedded = false, isExpanded = false }: Fo
                 variant="outline"
                 size="sm"
                 onClick={handleCustomizeTemplateBoxes}
-                className="text-xs border-slate-200 text-slate-700 hover:bg-slate-100"
+                className="text-xs border-[#E6E3DC] text-slate-700 hover:bg-[#F4F2EC]"
                 title="Abrir editor visual para mover, redimensionar ou adicionar caixas neste PDF"
               >
-                <SlidersHorizontal className="w-3.5 h-3.5 mr-1.5 text-teal-600" />
+                <SlidersHorizontal className="w-3.5 h-3.5 mr-1.5 text-teal-700" />
                 Ajustar Caixas no PDF
               </Button>
             )}
@@ -1250,14 +1247,14 @@ export default function Formularios({ embedded = false, isExpanded = false }: Fo
                   setIsManagingTemplates(true);
                 }
               }}
-              className={`text-xs border-slate-200 ${
+              className={`text-xs border-[#E6E3DC] ${
                 isManagingTemplates && templatesPanelTab === 'comunitigas'
                   ? 'bg-teal-50 text-teal-800 border-teal-300'
-                  : 'text-slate-700 hover:bg-slate-100'
+                  : 'text-slate-700 hover:bg-[#F4F2EC]'
               }`}
             >
-              <Users className="w-3.5 h-3.5 mr-1.5 text-teal-600" />
-              Documentos da Comunitigas ({communityTemplates.length})
+              <Users className="w-3.5 h-3.5 mr-1.5 text-teal-700" />
+              Comunitigas ({communityTemplates.length})
             </Button>
             <Button
               variant="outline"
@@ -1270,26 +1267,30 @@ export default function Formularios({ embedded = false, isExpanded = false }: Fo
                   setIsManagingTemplates(true);
                 }
               }}
-              className={`text-xs border-slate-200 ${
+              className={`text-xs border-[#E6E3DC] ${
                 isManagingTemplates && templatesPanelTab === 'meus'
                   ? 'bg-teal-50 text-teal-800 border-teal-300'
-                  : 'text-slate-700 hover:bg-slate-100'
+                  : 'text-slate-700 hover:bg-[#F4F2EC]'
               }`}
             >
-              <FolderKanban className="w-3.5 h-3.5 mr-1.5 text-teal-600" />
-              Gerenciar Moldes ({templates.length})
+              <FolderKanban className="w-3.5 h-3.5 mr-1.5 text-teal-700" />
+              Moldes ({templates.length})
             </Button>
             <Button
               size="sm"
               onClick={() => navigate('/formularios/novo')}
-              className="text-xs bg-teal-600 hover:bg-teal-700 text-white"
+              className="text-xs bg-teal-700 hover:bg-teal-800 text-white"
             >
               <Plus className="w-3.5 h-3.5 mr-1.5" />
-              Importar Novo PDF
+              Importar PDF
             </Button>
           </div>
         </div>
         )}
+      </div>
+
+      {/* Painel Unificado + Pills Standalone (só exibido fora do Estúdio Dual) */}
+      <div className="flex flex-col gap-3">
 
         {/* Painel Unificado: Meus Moldes PDF & Documentos da Comunitigas */}
         {isManagingTemplates && (
@@ -1634,17 +1635,17 @@ export default function Formularios({ embedded = false, isExpanded = false }: Fo
           </Card>
         )}
 
-        {/* Form Switcher Pills (exibido em tela cheia ou modo expandido) */}
-        {!isDualCompact && (
+        {/* Form Switcher Pills (exibido apenas fora do Estúdio Dual, onde já há o seletor de molde acima) */}
+        {!embedded && (
           <div className="flex items-center gap-2 overflow-x-auto pb-1.5 pt-0.5">
             {templates.map((t) => (
               <button
                 key={t.id}
                 onClick={() => handleSwitchTemplate(t.id)}
-                className={`px-3.5 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap transition-colors border flex items-center gap-1.5 ${
+                className={`px-3 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap transition-colors border flex items-center gap-1.5 ${
                   formType === t.id
-                    ? 'bg-teal-700 text-white border-teal-700 shadow-xs'
-                    : 'bg-teal-50/60 text-teal-900 border-teal-200 hover:bg-teal-100/70'
+                    ? 'bg-teal-700 text-white border-teal-700'
+                    : 'bg-white text-slate-700 border-[#E6E3DC] hover:bg-[#F4F2EC]'
                 }`}
               >
                 <FileText className="w-3 h-3" />
@@ -1657,19 +1658,19 @@ export default function Formularios({ embedded = false, isExpanded = false }: Fo
                 setTemplatesPanelTab('comunitigas');
                 setIsManagingTemplates(true);
               }}
-              className="px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap transition-colors border border-dashed border-teal-400 text-teal-800 bg-white hover:bg-teal-50 flex items-center gap-1.5"
+              className="px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap transition-colors border border-[#E6E3DC] text-teal-800 bg-white hover:bg-[#F4F2EC] flex items-center gap-1.5"
               title="Ver e adicionar formulários da Comunitigas"
             >
-              <Users className="w-3.5 h-3.5 text-teal-600" />
-              + Documentos da Comunitigas ({communityTemplates.length})
+              <Users className="w-3.5 h-3.5 text-teal-700" />
+              + Comunitigas ({communityTemplates.length})
             </button>
           </div>
         )}
       </div>
 
       {/* Main Split-Screen / Adaptive Estúdio Workspace */}
-      <div className={isDualCompact ? 'flex flex-col gap-3' : 'grid grid-cols-1 lg:grid-cols-12 gap-6 items-start'}>
-        {/* LEFT COLUMN: Form Controls, Saved Presets & AI Auto-Fill */}
+      <div className={isDualCompact ? 'flex flex-col gap-3' : 'grid grid-cols-1 lg:grid-cols-12 gap-5 items-start'}>
+        {/* LEFT COLUMN: Modelos + Campos limpos num único container Editorial */}
         <div
           className={
             isDualCompact
@@ -1678,81 +1679,89 @@ export default function Formularios({ embedded = false, isExpanded = false }: Fo
                 : embeddedView === 'split'
                 ? 'space-y-3 max-h-[38vh] overflow-y-auto pr-1 custom-scrollbar'
                 : 'space-y-3'
-              : 'lg:col-span-6 space-y-4 lg:max-h-[calc(100vh-185px)] lg:overflow-y-auto pr-1'
+              : 'lg:col-span-6 space-y-3 lg:max-h-[calc(100vh-175px)] lg:overflow-y-auto pr-1 custom-scrollbar'
           }
         >
-          {/* 1. Saved Fill Presets Bar (Matching Reference Image 3) */}
-          <Card className="border-slate-200 shadow-2xs">
-            <CardContent className="p-4 space-y-2">
-              <div className="flex items-center gap-2 flex-wrap">
-                <div className="flex-1 min-w-[180px]">
-                  <select
-                    value={selectedPresetId}
-                    onChange={(e) => handleSelectPreset(e.target.value)}
-                    className="w-full h-9 rounded-lg border border-slate-200 bg-white px-3 text-xs text-slate-700 focus:outline-none focus:ring-2 focus:ring-teal-500"
-                  >
-                    <option value="">
-                      Selecionar modelo ({formPresets.length} salvo{formPresets.length === 1 ? '' : 's'})
-                    </option>
-                    {formPresets.map((p) => (
-                      <option key={p.id} value={p.id}>
-                        {p.name}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={() => setIsSavingPreset((v) => !v)}
-                  className="h-9 text-xs font-semibold text-teal-700 border-teal-300 bg-teal-50/50 hover:bg-teal-100/70"
+          {/* Container único de Preenchimento (Modelos Salvos integrados + IA opcional + Campos planos) */}
+          <div className="rounded-xl border border-[#E6E3DC] bg-white overflow-hidden">
+            {/* Barra superior enxuta de Modelos Salvos, Limpar e IA Opcional */}
+            <div className="px-3.5 py-2.5 border-b border-[#E6E3DC] bg-[#FAF9F6] space-y-2">
+              <div className="flex items-center gap-1.5 flex-wrap">
+                <select
+                  value={selectedPresetId}
+                  onChange={(e) => handleSelectPreset(e.target.value)}
+                  aria-label="Selecionar modelo salvo de preenchimento"
+                  className="flex-1 min-w-[160px] h-8 rounded-md border border-[#E6E3DC] bg-white px-2.5 text-xs text-slate-700 focus:outline-none focus:ring-2 focus:ring-teal-600"
                 >
-                  <BookmarkCheck className="w-3.5 h-3.5 mr-1.5" />
-                  SALVAR MODELO
-                </Button>
+                  <option value="">
+                    Modelos salvos ({formPresets.length})
+                  </option>
+                  {formPresets.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.name}
+                    </option>
+                  ))}
+                </select>
+
+                <button
+                  type="button"
+                  onClick={() => setIsSavingPreset((v) => !v)}
+                  className="h-8 px-2.5 rounded-md border border-[#E6E3DC] bg-white hover:bg-[#F4F2EC] text-xs font-medium text-teal-800 inline-flex items-center gap-1 transition-colors"
+                >
+                  <BookmarkCheck className="w-3.5 h-3.5" />
+                  Salvar modelo
+                </button>
 
                 {selectedPresetId && (
-                  <Button
+                  <button
                     type="button"
-                    variant="outline"
-                    size="sm"
                     onClick={() => {
                       deletePreset(selectedPresetId);
                       setSelectedPresetId('');
                       toast('Modelo removido.', 'info');
                     }}
-                    className="h-9 text-xs text-red-600 border-red-200 hover:bg-red-50"
+                    className="h-8 px-2 rounded-md border border-[#E6E3DC] bg-white text-xs text-red-600 hover:bg-red-50 transition-colors"
                     title="Excluir modelo selecionado"
                   >
                     <Trash2 className="w-3.5 h-3.5" />
-                  </Button>
+                  </button>
                 )}
 
-                <Button
+                <button
                   type="button"
-                  variant="outline"
-                  size="sm"
                   onClick={handleClearForm}
-                  className="h-9 text-xs text-slate-600 border-slate-200 hover:bg-slate-100"
+                  className="h-8 px-2.5 rounded-md border border-[#E6E3DC] bg-white hover:bg-[#F4F2EC] text-xs text-slate-600 inline-flex items-center gap-1 transition-colors"
                 >
-                  <RotateCcw className="w-3.5 h-3.5 mr-1.5" />
-                  LIMPAR
-                </Button>
+                  <RotateCcw className="w-3 h-3" />
+                  Limpar
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setShowAiAutoFill((v) => !v)}
+                  className={`h-8 px-2.5 rounded-md border text-xs font-medium inline-flex items-center gap-1 transition-colors ${
+                    showAiAutoFill
+                      ? 'bg-teal-50 border-teal-300 text-teal-900'
+                      : 'bg-white border-[#E6E3DC] text-teal-800 hover:bg-[#F4F2EC]'
+                  }`}
+                  title="Preencher campos a partir de prontuário ou print (opcional)"
+                >
+                  <Sparkles className="w-3.5 h-3.5" />
+                  IA
+                </button>
               </div>
 
               {isSavingPreset && (
-                <div className="flex items-center gap-2 pt-2">
+                <div className="flex items-center gap-2 pt-1">
                   <Input
                     value={presetNameInput}
                     onChange={(e) => setPresetNameInput(e.target.value)}
                     onKeyDown={(e) => e.key === 'Enter' && handleSavePreset()}
                     placeholder="Nome do modelo (ex: AIH Apendicectomia, Receita HAS...)"
-                    className="h-8 text-xs flex-1"
+                    className="h-8 text-xs flex-1 rounded-md"
                     autoFocus
                   />
-                  <Button size="sm" onClick={handleSavePreset} className="h-8 text-xs bg-teal-600 text-white">
+                  <Button size="sm" onClick={handleSavePreset} className="h-8 text-xs bg-teal-700 hover:bg-teal-800 text-white">
                     Confirmar
                   </Button>
                   <Button
@@ -1765,50 +1774,36 @@ export default function Formularios({ embedded = false, isExpanded = false }: Fo
                   </Button>
                 </div>
               )}
+            </div>
 
-              <p className="text-[11px] text-slate-400">
-                Salve este preenchimento como modelo e reutilize depois com 1 clique.
-              </p>
-            </CardContent>
-          </Card>
-
-          {/* 2. AI Auto-Fill Card ("Preencher automático" — Matching Reference Images 2 & 3) */}
+          {/* 2. AI Auto-Fill Drawer (opcional e integrado) */}
           {showAiAutoFill && (
-            <div className="rounded-xl border border-teal-300/80 bg-teal-50/50 p-4 space-y-3 shadow-2xs">
+            <div className="border-b border-[#E6E3DC] bg-teal-50/40 p-3.5 space-y-2.5">
               <div className="flex items-center justify-between">
-                <div className="flex items-center gap-2.5">
-                  <div className="w-7 h-7 rounded-lg bg-teal-600 text-white flex items-center justify-center shrink-0">
-                    <Sparkles className="w-4 h-4" />
-                  </div>
-                  <span className="font-bold text-sm text-slate-900">Preencher automático</span>
-                </div>
                 <div className="flex items-center gap-2">
-                  <span className="text-[11px] text-teal-700 font-medium">preenchimento inteligente por IA</span>
-                  <button
-                    type="button"
-                    onClick={() => setShowAiAutoFill(false)}
-                    className="text-slate-400 hover:text-slate-600"
-                    title="Minimizar preenchimento automático"
-                  >
-                    <X className="w-4 h-4" />
-                  </button>
+                  <Sparkles className="w-4 h-4 text-teal-700 shrink-0" />
+                  <span className="font-semibold text-xs text-slate-900">Preenchimento opcional por IA (texto ou print)</span>
                 </div>
+                <button
+                  type="button"
+                  onClick={() => setShowAiAutoFill(false)}
+                  className="text-slate-400 hover:text-slate-600"
+                  title="Fechar"
+                >
+                  <X className="w-4 h-4" />
+                </button>
               </div>
-
-              <p className="text-xs text-slate-600">
-                Cole o contexto (prontuário ou resumo do caso) ou cole/anexe um print da tela de cadastro e os campos deste formulário se preenchem sozinhos.
-              </p>
 
               <Textarea
                 value={aiContextText}
                 onChange={(e) => setAiContextText(e.target.value)}
                 onPaste={handleAiPaste}
-                placeholder="Cole aqui a evolução/prontuário do paciente ou dê Ctrl+V em um print da tela de cadastro do hospital..."
-                className="min-h-[68px] text-xs bg-white border-teal-200 focus-visible:ring-teal-500"
+                placeholder="Cole aqui a evolução/prontuário do paciente ou dê Ctrl+V em um print do cadastro..."
+                className="min-h-[60px] text-xs bg-white border-[#E6E3DC] focus-visible:ring-teal-600 rounded-lg"
               />
 
               {aiScreenshot && (
-                <div className="flex items-center justify-between bg-white border border-teal-200 rounded-lg px-3 py-1.5 text-xs">
+                <div className="flex items-center justify-between bg-white border border-[#E6E3DC] rounded-md px-2.5 py-1 text-xs">
                   <span className="text-teal-800 font-medium truncate">
                     Imagem anexada: {aiScreenshot.name}
                   </span>
@@ -1822,8 +1817,8 @@ export default function Formularios({ embedded = false, isExpanded = false }: Fo
                 </div>
               )}
 
-              <div className="flex items-center justify-between gap-2 pt-0.5 flex-wrap">
-                <div className="flex items-center gap-2 flex-wrap">
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <div className="flex items-center gap-1.5 flex-wrap">
                   <input
                     ref={aiImageInputRef}
                     type="file"
@@ -1839,9 +1834,9 @@ export default function Formularios({ embedded = false, isExpanded = false }: Fo
                     variant="outline"
                     size="sm"
                     onClick={() => aiImageInputRef.current?.click()}
-                    className="h-8 text-xs bg-white border-teal-200 text-teal-800 hover:bg-teal-100/50"
+                    className="h-7 text-xs bg-white border-[#E6E3DC] text-slate-700 hover:bg-[#F4F2EC]"
                   >
-                    <ImagePlus className="w-3.5 h-3.5 mr-1.5" />
+                    <ImagePlus className="w-3.5 h-3.5 mr-1" />
                     Anexar Print
                   </Button>
                   {activeTab.anamnese.trim() && (
@@ -1850,7 +1845,7 @@ export default function Formularios({ embedded = false, isExpanded = false }: Fo
                       variant="outline"
                       size="sm"
                       onClick={() => setAiContextText(activeTab.anamnese)}
-                      className="h-8 text-xs bg-white border-slate-200 text-slate-700 hover:bg-slate-100"
+                      className="h-7 text-xs bg-white border-[#E6E3DC] text-slate-700 hover:bg-[#F4F2EC]"
                     >
                       Usar Anamnese da Aba
                     </Button>
@@ -1862,15 +1857,15 @@ export default function Formularios({ embedded = false, isExpanded = false }: Fo
                   size="sm"
                   onClick={handleRunAiAutoFill}
                   disabled={isAutoFilling}
-                  className="h-8 text-xs bg-teal-600 hover:bg-teal-700 text-white font-semibold px-4"
+                  className="h-7 text-xs bg-teal-700 hover:bg-teal-800 text-white font-semibold px-3"
                 >
                   {isAutoFilling ? (
                     <>
-                      <Loader2 className="w-3.5 h-3.5 mr-1.5 animate-spin" /> Preenchendo campos...
+                      <Loader2 className="w-3.5 h-3.5 mr-1 animate-spin" /> Preenchendo...
                     </>
                   ) : (
                     <>
-                      <Sparkles className="w-3.5 h-3.5 mr-1.5" /> Preencher Formulário com IA
+                      <Sparkles className="w-3.5 h-3.5 mr-1" /> Preencher com IA
                     </>
                   )}
                 </Button>
@@ -1878,21 +1873,8 @@ export default function Formularios({ embedded = false, isExpanded = false }: Fo
             </div>
           )}
 
-          {!showAiAutoFill && (
-            <div className="flex items-center justify-between px-1">
-              <button
-                type="button"
-                onClick={() => setShowAiAutoFill(true)}
-                className="text-xs text-teal-700 font-medium hover:underline flex items-center gap-1.5"
-              >
-                <Sparkles className="w-3.5 h-3.5" /> Preencher com IA a partir de prontuário ou print (opcional)
-              </button>
-            </div>
-          )}
-
-          {/* 3. Dynamic Form Fields List (Matching Reference Images 1, 2 & 3) */}
-          <Card className="border-slate-200 shadow-2xs">
-            <CardContent className="p-5 space-y-6">
+          {/* 3. Dynamic Form Fields List (Editorial plano sem caixas aninhadas) */}
+          <div className="p-3.5 sm:p-4 space-y-4">
               {isLoadingTemplate ? (
                 <div className="py-12 flex items-center justify-center text-slate-400 gap-2 text-sm">
                   <Loader2 className="w-5 h-5 animate-spin" /> Carregando estrutura do formulário...
@@ -1943,80 +1925,72 @@ export default function Formularios({ embedded = false, isExpanded = false }: Fo
                       : '';
 
                   return (
-                    <div key={group.key} className="space-y-2.5">
-                      {/* Field Header Row with Label + Multi-Via Badge + Per-Field Font Stepper (- 12.06 + pt) + Alignment Selector */}
+                    <div key={group.key} className="space-y-1.5">
+                      {/* Field Header Row discreto: Label + Badge 2 vias + Micro-controle plano de fonte & alinhamento */}
                       <div className="flex items-center justify-between gap-2">
                         <div className="flex items-center gap-2 flex-wrap">
-                          <Label className="text-[11px] font-bold tracking-[0.14em] uppercase text-slate-500">
+                          <Label className="text-[11px] font-semibold tracking-wider uppercase text-slate-500">
                             {group.label}
                             {field.required && <span className="text-red-500 ml-1">*</span>}
                           </Label>
                           {groupFields.length > 1 && (
                             <span
-                              className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold bg-teal-50 text-teal-700 border border-teal-200"
+                              className="text-[10px] font-medium text-teal-700 bg-teal-50/70 px-1.5 py-0.5 rounded"
                               title="Ao preencher este campo, o texto é inserido automaticamente nas duas vias do documento"
                             >
-                              Preenche nas {groupFields.length} vias
+                              {groupFields.length} vias
                             </span>
                           )}
                         </div>
 
                         {field.type !== 'checkbox' && (
-                          <div className="flex items-center gap-1.5 shrink-0">
-                            <div className="flex items-center border border-slate-200 rounded-full bg-white h-8 px-2.5 gap-2 shadow-2xs">
-                              <button
-                                type="button"
-                                onClick={() => adjustGroupFontSize(groupFields, -0.5, field.fontSize || defaultFieldPt)}
-                                className="text-slate-500 hover:text-slate-900 font-bold text-xs px-1 transition-colors"
-                                title="Diminuir tamanho da fonte deste campo"
-                              >
-                                −
-                              </button>
-                              <span className="text-xs font-bold font-mono tabular-nums text-slate-800 min-w-[34px] text-center">
-                                {effectivePt}
-                              </span>
-                              <button
-                                type="button"
-                                onClick={() => adjustGroupFontSize(groupFields, 0.5, field.fontSize || defaultFieldPt)}
-                                className="text-slate-500 hover:text-slate-900 font-bold text-xs px-1 transition-colors"
-                                title="Aumentar tamanho da fonte deste campo"
-                              >
-                                +
-                              </button>
-                              <span className="text-[11px] text-slate-400">pt</span>
-                            </div>
-
-                            <div
-                              className="relative flex items-center border border-slate-200 rounded-full bg-white h-8 px-2.5 shadow-2xs"
-                              title="Alinhamento vertical do texto dentro da caixa do PDF"
+                          <div className="flex items-center gap-1 text-[11px] text-slate-400 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => adjustGroupFontSize(groupFields, -0.5, field.fontSize || defaultFieldPt)}
+                              className="px-1.5 py-0.5 rounded hover:bg-[#F4F2EC] hover:text-slate-800 transition-colors font-semibold"
+                              title="Diminuir fonte"
                             >
-                              <select
-                                value={currentAlign}
-                                onChange={(e) =>
-                                  setGroupAlignment(groupFields, e.target.value as VerticalAlignMode)
-                                }
-                                className="appearance-none bg-transparent pr-4 pl-0.5 text-[11px] font-semibold text-slate-700 focus:outline-none cursor-pointer"
-                              >
-                                <option value="bottom">▼</option>
-                                <option value="middle">•</option>
-                                <option value="top">▲</option>
-                              </select>
-                              <ChevronDown className="w-3.5 h-3.5 text-slate-500 pointer-events-none absolute right-2" />
-                            </div>
+                              −
+                            </button>
+                            <span className="font-mono tabular-nums text-slate-600 min-w-[30px] text-center">
+                              {effectivePt}pt
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => adjustGroupFontSize(groupFields, 0.5, field.fontSize || defaultFieldPt)}
+                              className="px-1.5 py-0.5 rounded hover:bg-[#F4F2EC] hover:text-slate-800 transition-colors font-semibold"
+                              title="Aumentar fonte"
+                            >
+                              +
+                            </button>
+                            <span className="text-slate-300 px-0.5">·</span>
+                            <select
+                              value={currentAlign}
+                              onChange={(e) =>
+                                setGroupAlignment(groupFields, e.target.value as VerticalAlignMode)
+                              }
+                              title="Alinhamento vertical na caixa do PDF"
+                              className="bg-transparent text-[10px] text-slate-500 hover:text-slate-800 focus:outline-none cursor-pointer px-1 py-0.5 rounded hover:bg-[#F4F2EC]"
+                            >
+                              <option value="bottom">Base ▼</option>
+                              <option value="middle">Meio •</option>
+                              <option value="top">Topo ▲</option>
+                            </select>
                           </div>
                         )}
                       </div>
 
-                      {/* A. Standardized Prescription Block (Reference Image 1) */}
+                      {/* A. Standardized Prescription Block */}
                       {isPresc ? (
-                        <div className="space-y-3">
-                          <div className="inline-flex items-center p-1 rounded-full bg-slate-100 border border-slate-200">
+                        <div className="space-y-2.5">
+                          <div className="inline-flex items-center p-0.5 rounded-lg bg-[#F4F2EC] border border-[#E6E3DC]">
                             <button
                               type="button"
                               onClick={() => setPrescricaoMode('formulario')}
-                              className={`px-4 py-1.5 rounded-full text-xs font-semibold transition-all ${
+                              className={`px-3 py-1 rounded-md text-xs font-semibold transition-colors ${
                                 prescricaoMode === 'formulario'
-                                  ? 'bg-white text-slate-900 shadow-xs'
+                                  ? 'bg-white text-slate-900'
                                   : 'text-slate-500 hover:text-slate-800'
                               }`}
                             >
@@ -2025,9 +1999,9 @@ export default function Formularios({ embedded = false, isExpanded = false }: Fo
                             <button
                               type="button"
                               onClick={() => setPrescricaoMode('livre')}
-                              className={`px-4 py-1.5 rounded-full text-xs font-semibold transition-all ${
+                              className={`px-3 py-1 rounded-md text-xs font-semibold transition-colors ${
                                 prescricaoMode === 'livre'
-                                  ? 'bg-white text-slate-900 shadow-xs'
+                                  ? 'bg-white text-slate-900'
                                   : 'text-slate-500 hover:text-slate-800'
                               }`}
                             >
@@ -2040,10 +2014,10 @@ export default function Formularios({ embedded = false, isExpanded = false }: Fo
                               value={currentVal}
                               onChange={(e) => setGroupValue(groupFields, e.target.value)}
                               placeholder="Digite a prescrição livremente..."
-                              className="min-h-[180px] text-sm rounded-xl border-slate-200"
+                              className="min-h-[160px] text-sm rounded-lg border-[#E6E3DC] bg-[#FDFCF9] focus:bg-white"
                             />
                           ) : (
-                            <div className="space-y-3">
+                            <div className="space-y-2.5">
                               <datalist id="quantidade-suggestions">
                                 {QUANTIDADE_SUGGESTIONS.map((q) => (
                                   <option key={q} value={q} />
@@ -2053,11 +2027,11 @@ export default function Formularios({ embedded = false, isExpanded = false }: Fo
                               {medications.map((med, index) => (
                                 <div
                                   key={med.id}
-                                  className="p-4 rounded-2xl bg-slate-50/70 border border-slate-200/90 space-y-3 relative"
+                                  className="p-3 rounded-lg bg-[#FAF9F6] border border-[#E6E3DC] space-y-2 relative"
                                 >
                                   <div className="flex items-center justify-between">
                                     <span className="text-[11px] font-semibold text-slate-400">
-                                      Medicamento #{index + 1}
+                                      Item #{index + 1}
                                     </span>
                                     {medications.length > 1 && (
                                       <button
@@ -2065,111 +2039,94 @@ export default function Formularios({ embedded = false, isExpanded = false }: Fo
                                         onClick={() =>
                                           setMedications((prev) => prev.filter((m) => m.id !== med.id))
                                         }
-                                        className="text-slate-400 hover:text-red-600 p-1"
+                                        className="text-slate-400 hover:text-red-600 p-0.5"
                                         title="Remover medicamento"
                                       >
-                                        <Trash2 className="w-4 h-4" />
+                                        <Trash2 className="w-3.5 h-3.5" />
                                       </button>
                                     )}
                                   </div>
 
-                                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                                    <div className="space-y-1">
-                                      <Label className="text-xs text-slate-600">Via:</Label>
-                                      <select
-                                        value={med.via}
-                                        onChange={(e) => {
-                                          const next = [...medications];
-                                          next[index] = { ...next[index], via: e.target.value };
-                                          setMedications(next);
-                                        }}
-                                        className="w-full h-10 rounded-xl border border-slate-200 bg-white px-3 text-sm text-slate-800 shadow-2xs focus:outline-none focus:ring-2 focus:ring-teal-500"
-                                      >
-                                        <option value="Oral">Oral</option>
-                                        <option value="Sublingual">Sublingual</option>
-                                        <option value="Intravenosa">Intravenosa</option>
-                                        <option value="Intramuscular">Intramuscular</option>
-                                        <option value="Subcutânea">Subcutânea</option>
-                                        <option value="Tópica">Tópica</option>
-                                        <option value="Inalatória">Inalatória</option>
-                                        <option value="Nasal">Nasal</option>
-                                        <option value="Oftálmica">Oftálmica</option>
-                                        <option value="Intravaginal">Intravaginal</option>
-                                        <option value="SNG / Oral">SNG / Oral</option>
-                                        <option value="Uso Interno">Uso Interno</option>
-                                        <option value="Uso Externo">Uso Externo</option>
-                                        {![
-                                          'Oral',
-                                          'Sublingual',
-                                          'Intravenosa',
-                                          'Intramuscular',
-                                          'Subcutânea',
-                                          'Tópica',
-                                          'Inalatória',
-                                          'Nasal',
-                                          'Oftálmica',
-                                          'Intravaginal',
-                                          'SNG / Oral',
-                                          'Uso Interno',
-                                          'Uso Externo',
-                                        ].includes(med.via) && <option value={med.via}>{med.via}</option>}
-                                      </select>
-                                    </div>
-
-                                    <div className="sm:col-span-2 space-y-1">
-                                      <Label className="text-xs text-slate-600">Quantidade:</Label>
-                                      <Input
-                                        list="quantidade-suggestions"
-                                        value={med.quantidade}
-                                        onChange={(e) => {
-                                          const next = [...medications];
-                                          next[index] = { ...next[index], quantidade: e.target.value };
-                                          setMedications(next);
-                                        }}
-                                        placeholder="CONTÍNUO, 1 CAIXA, 30 COMPRIMIDOS..."
-                                        className="h-10 rounded-xl bg-white border-slate-200 text-sm"
-                                      />
-                                    </div>
-                                  </div>
-
-                                  <div className="space-y-1">
-                                    <Label className="text-xs text-slate-600">Item (nome + dose):</Label>
-                                    <Input
-                                      value={med.item}
+                                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                                    <select
+                                      value={med.via}
+                                      aria-label="Via de administração"
                                       onChange={(e) => {
                                         const next = [...medications];
-                                        next[index] = { ...next[index], item: e.target.value };
+                                        next[index] = { ...next[index], via: e.target.value };
                                         setMedications(next);
                                       }}
-                                      placeholder="EX: ENALAPRIL 10MG"
-                                      className="h-10 rounded-xl bg-white border-slate-200 text-sm"
+                                      className="w-full h-9 rounded-lg border border-[#E6E3DC] bg-white px-2.5 text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-teal-600"
+                                    >
+                                      <option value="Oral">Oral</option>
+                                      <option value="Sublingual">Sublingual</option>
+                                      <option value="Intravenosa">Intravenosa</option>
+                                      <option value="Intramuscular">Intramuscular</option>
+                                      <option value="Subcutânea">Subcutânea</option>
+                                      <option value="Tópica">Tópica</option>
+                                      <option value="Inalatória">Inalatória</option>
+                                      <option value="Nasal">Nasal</option>
+                                      <option value="Oftálmica">Oftálmica</option>
+                                      <option value="Intravaginal">Intravaginal</option>
+                                      <option value="SNG / Oral">SNG / Oral</option>
+                                      <option value="Uso Interno">Uso Interno</option>
+                                      <option value="Uso Externo">Uso Externo</option>
+                                      {![
+                                        'Oral',
+                                        'Sublingual',
+                                        'Intravenosa',
+                                        'Intramuscular',
+                                        'Subcutânea',
+                                        'Tópica',
+                                        'Inalatória',
+                                        'Nasal',
+                                        'Oftálmica',
+                                        'Intravaginal',
+                                        'SNG / Oral',
+                                        'Uso Interno',
+                                        'Uso Externo',
+                                      ].includes(med.via) && <option value={med.via}>{med.via}</option>}
+                                    </select>
+
+                                    <Input
+                                      list="quantidade-suggestions"
+                                      value={med.quantidade}
+                                      onChange={(e) => {
+                                        const next = [...medications];
+                                        next[index] = { ...next[index], quantidade: e.target.value };
+                                        setMedications(next);
+                                      }}
+                                      placeholder="Qtd (CONTÍNUO, 1 CAIXA...)"
+                                      className="sm:col-span-2 h-9 rounded-lg bg-white border-[#E6E3DC] text-xs"
                                     />
                                   </div>
 
-                                  <div className="space-y-1">
-                                    <Label className="text-xs text-slate-600">
-                                      Forma de Utilização/Posologia:
-                                    </Label>
-                                    <Input
-                                      value={med.posologia}
-                                      onChange={(e) => {
-                                        const next = [...medications];
-                                        next[index] = { ...next[index], posologia: e.target.value };
-                                        setMedications(next);
-                                      }}
-                                      placeholder="EX: 1.0.1 OU TOMAR 1 COMPRIMIDO DE 12/12H"
-                                      className="h-10 rounded-xl bg-white border-slate-200 text-sm"
-                                    />
-                                    <p className="text-[11px] text-slate-400 pt-0.5">
-                                      Enter pula linha · cada linha vira um tópico na receita
-                                    </p>
-                                  </div>
+                                  <Input
+                                    value={med.item}
+                                    onChange={(e) => {
+                                      const next = [...medications];
+                                      next[index] = { ...next[index], item: e.target.value };
+                                      setMedications(next);
+                                    }}
+                                    placeholder="Medicamento e dose (ex: ENALAPRIL 10MG)"
+                                    className="h-9 rounded-lg bg-white border-[#E6E3DC] text-sm font-medium"
+                                  />
+
+                                  <Input
+                                    value={med.posologia}
+                                    onChange={(e) => {
+                                      const next = [...medications];
+                                      next[index] = { ...next[index], posologia: e.target.value };
+                                      setMedications(next);
+                                    }}
+                                    placeholder="Posologia (ex: TOMAR 1 COMP DE 12/12H)"
+                                    className="h-9 rounded-lg bg-white border-[#E6E3DC] text-xs"
+                                  />
                                 </div>
                               ))}
 
-                              <Button
+                              <button
                                 type="button"
-                                variant="outline"
                                 onClick={() =>
                                   setMedications((prev) => [
                                     ...prev,
@@ -2182,19 +2139,15 @@ export default function Formularios({ embedded = false, isExpanded = false }: Fo
                                     },
                                   ])
                                 }
-                                className="rounded-xl text-indigo-600 border-indigo-200 hover:bg-indigo-50/60 text-xs font-semibold"
+                                className="inline-flex items-center gap-1 text-xs font-semibold text-teal-800 hover:text-teal-900 px-2 py-1 rounded-md hover:bg-[#F4F2EC] transition-colors"
                               >
-                                <Plus className="w-4 h-4 mr-1.5" /> Adicionar medicamento
-                              </Button>
-
-                              <p className="text-xs text-slate-400 pt-1">
-                                Preencha os campos · a formatação para o PDF é automática
-                              </p>
+                                <Plus className="w-3.5 h-3.5" /> Adicionar medicamento
+                              </button>
                             </div>
                           )}
                         </div>
                       ) : isDate ? (
-                        /* B. Date Field with "DD/MM/AAAA", "Hoje" Quick Button & Calendar Picker (Matching Screenshot) */
+                        /* B. Date Field Editorial */
                         <div className="relative flex items-center">
                           <Input
                             value={currentVal}
@@ -2204,24 +2157,24 @@ export default function Formularios({ embedded = false, isExpanded = false }: Fo
                               setGroupValue(groupFields, nextVal);
                             }}
                             placeholder="DD/MM/AAAA"
-                            className="h-12 rounded-2xl border-slate-200 bg-white pl-4 pr-28 text-sm text-slate-800 placeholder:text-slate-300"
+                            className="h-9 rounded-lg border-[#E6E3DC] bg-[#FDFCF9] focus:bg-white pl-3 pr-24 text-sm text-slate-800 placeholder:text-slate-300"
                           />
-                          <div className="absolute right-3 flex items-center gap-2">
+                          <div className="absolute right-2 flex items-center gap-1.5">
                             {!isBirthDate && (
                               <button
                                 type="button"
                                 onClick={() => setGroupValue(groupFields, todayBr())}
-                                className="px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200/80 border border-slate-200/80 text-slate-700 text-xs font-semibold transition-colors"
+                                className="px-2 py-1 rounded bg-[#F4F2EC] hover:bg-[#E6E3DC] text-slate-700 text-[11px] font-semibold transition-colors"
                                 title="Preencher com a data de hoje"
                               >
                                 Hoje
                               </button>
                             )}
                             <label
-                              className="relative p-1.5 rounded-lg text-slate-400 hover:text-slate-600 hover:bg-slate-100 transition-colors cursor-pointer flex items-center justify-center"
+                              className="relative p-1 rounded text-slate-400 hover:text-slate-700 hover:bg-[#F4F2EC] transition-colors cursor-pointer flex items-center justify-center"
                               title="Selecionar data no calendário"
                             >
-                              <Calendar className="w-4 h-4 pointer-events-none" />
+                              <Calendar className="w-3.5 h-3.5 pointer-events-none" />
                               <input
                                 type="date"
                                 value={brDateToIso(currentVal)}
@@ -2234,7 +2187,7 @@ export default function Formularios({ embedded = false, isExpanded = false }: Fo
                                   try {
                                     (e.currentTarget as any).showPicker?.();
                                   } catch {
-                                    // fallback to native click
+                                    // fallback
                                   }
                                 }}
                                 className="absolute inset-0 opacity-0 w-full h-full cursor-pointer"
@@ -2289,7 +2242,7 @@ export default function Formularios({ embedded = false, isExpanded = false }: Fo
                           value={currentVal}
                           onChange={(e) => setGroupValue(groupFields, e.target.value)}
                           placeholder={group.label}
-                          className="min-h-[96px] rounded-xl border-slate-200 text-sm"
+                          className="min-h-[84px] rounded-lg border-[#E6E3DC] bg-[#FDFCF9] focus:bg-white text-sm"
                         />
                       ) : smartRole === 'cnes_solicitante_nome' || smartRole === 'cnes_solicitante_cod' ? (
                         /* G1. Estabelecimento / CNES Solicitante (DATASUS CNES) */
@@ -2383,13 +2336,13 @@ export default function Formularios({ embedded = false, isExpanded = false }: Fo
                               }
                             }}
                             placeholder="00000-000"
-                            className="h-11 rounded-full border-slate-200 bg-white pl-4 pr-28 text-sm font-mono tabular-nums"
+                            className="h-9 rounded-lg border-[#E6E3DC] bg-[#FDFCF9] focus:bg-white pl-3 pr-24 text-sm font-mono tabular-nums"
                           />
                           <button
                             type="button"
                             disabled={isLookingUpCep || currentVal.replace(/\D/g, '').length !== 8}
                             onClick={() => handleCepLookup(currentVal)}
-                            className="absolute right-2 px-3 py-1.5 rounded-full bg-slate-100 hover:bg-teal-50 border border-slate-200 text-xs font-semibold text-slate-700 hover:text-teal-800 disabled:opacity-40 transition-colors"
+                            className="absolute right-1.5 px-2.5 py-1 rounded bg-[#F4F2EC] hover:bg-[#E6E3DC] text-[11px] font-semibold text-slate-700 disabled:opacity-40 transition-colors"
                           >
                             {isLookingUpCep ? 'Buscando...' : 'Buscar CEP'}
                           </button>
@@ -2450,7 +2403,7 @@ export default function Formularios({ embedded = false, isExpanded = false }: Fo
                           <select
                             value={currentVal}
                             onChange={(e) => setGroupValue(groupFields, e.target.value)}
-                            className="h-11 rounded-xl border border-slate-200 bg-white px-3 text-sm text-slate-800 shadow-2xs focus:outline-none focus:ring-2 focus:ring-teal-500 flex-1"
+                            className="h-9 rounded-lg border border-[#E6E3DC] bg-[#FDFCF9] focus:bg-white px-2.5 text-sm text-slate-800 focus:outline-none focus:ring-2 focus:ring-teal-600 flex-1"
                           >
                             <option value="">Selecionar padrão SUS...</option>
                             {(smartRole === 'clinica'
@@ -2468,7 +2421,7 @@ export default function Formularios({ embedded = false, isExpanded = false }: Fo
                             value={currentVal}
                             onChange={(e) => setGroupValue(groupFields, e.target.value)}
                             placeholder="Ou digite..."
-                            className="h-11 rounded-xl border-slate-200 text-sm sm:w-44"
+                            className="h-9 rounded-lg border-[#E6E3DC] bg-[#FDFCF9] focus:bg-white text-sm sm:w-44"
                           />
                         </div>
                       ) : (
@@ -2477,15 +2430,15 @@ export default function Formularios({ embedded = false, isExpanded = false }: Fo
                           value={currentVal}
                           onChange={(e) => setGroupValue(groupFields, e.target.value)}
                           placeholder={group.label}
-                          className="h-11 rounded-xl border-slate-200 text-sm"
+                          className="h-9 rounded-lg border-[#E6E3DC] bg-[#FDFCF9] focus:bg-white text-sm"
                         />
                       )}
                     </div>
                   );
                 })
               )}
-            </CardContent>
-          </Card>
+            </div>
+          </div>
         </div>
 
         {/* RIGHT COLUMN: Native Browser PDF Viewer */}
@@ -2501,12 +2454,12 @@ export default function Formularios({ embedded = false, isExpanded = false }: Fo
           <div
             className={
               isDualCompact
-                ? `rounded-2xl border border-[#E6E3DC] bg-white p-2.5 sm:p-3 shadow-xs flex flex-col ${
+                ? `rounded-xl border border-[#E6E3DC] bg-white p-2.5 sm:p-3 flex flex-col ${
                     embeddedView === 'preview'
                       ? 'h-[calc(100vh-205px)] min-h-[600px]'
                       : 'h-[560px]'
                   }`
-                : 'rounded-2xl border border-slate-200 bg-white p-4 shadow-xs flex flex-col h-[calc(100vh-185px)] min-h-[600px]'
+                : 'rounded-xl border border-[#E6E3DC] bg-white p-3.5 flex flex-col h-[calc(100vh-175px)] min-h-[600px]'
             }
           >
             <div className={isDualCompact ? 'flex items-center justify-between gap-2 pb-1.5 flex-wrap' : 'flex items-center justify-between gap-2 pb-2.5 flex-wrap'}>

@@ -352,7 +352,7 @@ export default function EstudioClinico() {
           }
         >
           {/* Patient Demographic Header Card (syncs live with Formulários PDF!) */}
-          <div className="rounded-xl border border-[#E6E3DC] bg-white p-3 sm:p-3.5 shadow-2xs space-y-2.5">
+          <div className="rounded-xl border border-[#E6E3DC] bg-white p-3 sm:p-3.5 space-y-2.5">
             <div className="flex items-center justify-between gap-2 flex-wrap">
               <div className="flex items-center gap-2 min-w-0">
                 <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400 shrink-0">
@@ -571,59 +571,57 @@ export default function EstudioClinico() {
             )}
           </div>
 
-          {/* Left Pane Segmented Sub-Tab Switcher: Anamnese | Leitor Exames | Guia Prescrições */}
-          <div className="flex items-center justify-between gap-2 flex-wrap bg-[#EFECE5] p-1 rounded-xl border border-[#E6E3DC]">
-            <div className="flex items-center gap-1 flex-wrap flex-1">
-              <button
-                type="button"
-                onClick={() => setLeftMode('anamnese')}
-                className={cn(
-                  'px-3 py-1.5 rounded-lg text-xs font-semibold transition-all flex items-center gap-1.5',
-                  leftMode === 'anamnese'
-                    ? 'bg-white text-teal-800 shadow-2xs'
-                    : 'text-slate-600 hover:text-slate-900'
-                )}
-              >
-                <FileText className="w-3.5 h-3.5" />
-                <span>Anamnese & Notas</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setLeftMode('exames')}
-                className={cn(
-                  'px-3 py-1.5 rounded-lg text-xs font-semibold transition-all flex items-center gap-1.5',
-                  leftMode === 'exames'
-                    ? 'bg-white text-teal-800 shadow-2xs'
-                    : 'text-slate-600 hover:text-slate-900'
-                )}
-              >
-                <ScanText className="w-3.5 h-3.5" />
-                <span>Leitor de Exames</span>
-                {examCount > 0 && (
-                  <span className="px-1.5 py-0.2 rounded-full bg-teal-100 text-teal-800 text-[10px] font-bold">
-                    {examCount}
-                  </span>
-                )}
-              </button>
-              <button
-                type="button"
-                onClick={() => setLeftMode('prescricoes')}
-                className={cn(
-                  'px-3 py-1.5 rounded-lg text-xs font-semibold transition-all flex items-center gap-1.5',
-                  leftMode === 'prescricoes'
-                    ? 'bg-white text-teal-800 shadow-2xs'
-                    : 'text-slate-600 hover:text-slate-900'
-                )}
-              >
-                <BookOpenCheck className="w-3.5 h-3.5" />
-                <span>Guia de Prescrições (62)</span>
-              </button>
-            </div>
+          {/* Left Pane Segmented Sub-Tab Switcher Editorial em linha: Anamnese | Leitor Exames | Guia Prescrições */}
+          <div className="flex items-center gap-4 border-b border-[#E6E3DC] px-1">
+            <button
+              type="button"
+              onClick={() => setLeftMode('anamnese')}
+              className={cn(
+                'pb-2 text-xs font-semibold transition-colors flex items-center gap-1.5 border-b-2 -mb-[1px]',
+                leftMode === 'anamnese'
+                  ? 'border-teal-700 text-teal-900'
+                  : 'border-transparent text-slate-500 hover:text-slate-900'
+              )}
+            >
+              <FileText className="w-3.5 h-3.5" />
+              <span>Anamnese & Notas</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setLeftMode('exames')}
+              className={cn(
+                'pb-2 text-xs font-semibold transition-colors flex items-center gap-1.5 border-b-2 -mb-[1px]',
+                leftMode === 'exames'
+                  ? 'border-teal-700 text-teal-900'
+                  : 'border-transparent text-slate-500 hover:text-slate-900'
+              )}
+            >
+              <ScanText className="w-3.5 h-3.5" />
+              <span>Leitor de Exames</span>
+              {examCount > 0 && (
+                <span className="px-1.5 py-0.2 rounded-full bg-teal-50 text-teal-800 border border-teal-200 text-[10px] font-bold">
+                  {examCount}
+                </span>
+              )}
+            </button>
+            <button
+              type="button"
+              onClick={() => setLeftMode('prescricoes')}
+              className={cn(
+                'pb-2 text-xs font-semibold transition-colors flex items-center gap-1.5 border-b-2 -mb-[1px]',
+                leftMode === 'prescricoes'
+                  ? 'border-teal-700 text-teal-900'
+                  : 'border-transparent text-slate-500 hover:text-slate-900'
+              )}
+            >
+              <BookOpenCheck className="w-3.5 h-3.5" />
+              <span>Guia de Prescrições (62)</span>
+            </button>
           </div>
 
           {/* Active Left Pane Workspace */}
           {leftMode === 'anamnese' ? (
-            <div className="rounded-xl border border-[#E6E3DC] bg-white shadow-2xs overflow-hidden flex flex-col">
+            <div className="rounded-xl border border-[#E6E3DC] bg-white overflow-hidden flex flex-col">
               {/* Google Docs-style Formatting Toolbar */}
               <div className="px-3 py-2 border-b border-slate-200 bg-[#F9F8F5] flex items-center justify-between gap-1.5 flex-wrap">
                 <div className="flex items-center gap-1.5 flex-wrap">

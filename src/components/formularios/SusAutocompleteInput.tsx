@@ -175,7 +175,7 @@ export function SusAutocompleteInput({
   return (
     <div ref={containerRef} className="relative">
       <div
-        className={`flex items-center gap-2.5 h-11 rounded-full border border-slate-200 bg-white px-4 shadow-2xs transition-all focus-within:ring-2 ${ringClass}`}
+        className={`flex items-center gap-2 h-9 rounded-lg border border-[#E6E3DC] bg-[#FDFCF9] focus-within:bg-white px-3 transition-colors focus-within:ring-2 ${ringClass}`}
       >
         {iconEl}
         <input
