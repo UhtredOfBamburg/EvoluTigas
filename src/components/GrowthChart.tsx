@@ -1,69 +1,174 @@
 import React from 'react';
 import {
-  LineChart,
+  CartesianGrid,
   Line,
+  LineChart,
+  ReferenceDot,
+  ReferenceLine,
+  ResponsiveContainer,
+  Tooltip,
   XAxis,
   YAxis,
-  CartesianGrid,
-  Tooltip,
-  ResponsiveContainer,
-  Legend
 } from 'recharts';
+import {
+  formatNumberPt,
+  formatZScorePt,
+  type PedzChartSpec,
+  type PedzCurveMode,
+} from '@/lib/pediatricGrowth';
 
-export function GrowthChart({ data, title, xAxisLabel, yAxisLabel, patientData }) {
-  // If patientData is provided, we can add it as an extra series or just as a ReferenceDot.
-  // For simplicity, let's just render the standard curves.
-  // patientData should be { age: number, value: number }
-  
-  const combinedData = [...data];
-  
-  // If we have a patient data point, we can insert it or just render it differently.
-  // Actually, recharts allows mixing data or adding a separate scatter/line.
-  // We'll just add the patient value to the exact age bin if possible, or create a custom dot.
+interface GrowthChartProps {
+  chart: PedzChartSpec;
+  curveMode: PedzCurveMode;
+}
+
+const Z_SERIES = [
+  { key: 'zNeg3', name: 'Z -3', color: '#dc2626', width: 1.1, dash: '4 3' },
+  { key: 'zNeg2', name: 'Z -2', color: '#ef4444', width: 1.5, dash: undefined },
+  { key: 'zNeg1', name: 'Z -1', color: '#f59e0b', width: 1.1, dash: '3 3' },
+  { key: 'z0', name: 'Z 0 (Mediana)', color: '#059669', width: 2.2, dash: undefined },
+  { key: 'zPos1', name: 'Z +1', color: '#f59e0b', width: 1.1, dash: '3 3' },
+  { key: 'zPos2', name: 'Z +2', color: '#ef4444', width: 1.5, dash: undefined },
+  { key: 'zPos3', name: 'Z +3', color: '#dc2626', width: 1.1, dash: '4 3' },
+] as const;
+
+const PERCENTILE_SERIES = [
+  { key: 'p3', name: 'P3', color: '#ef4444', width: 1.4, dash: undefined },
+  { key: 'p15', name: 'P15', color: '#f59e0b', width: 1.2, dash: '3 3' },
+  { key: 'p50', name: 'P50 (Mediana)', color: '#059669', width: 2.2, dash: undefined },
+  { key: 'p85', name: 'P85', color: '#f59e0b', width: 1.2, dash: '3 3' },
+  { key: 'p97', name: 'P97', color: '#ef4444', width: 1.4, dash: undefined },
+] as const;
+
+export function GrowthChart({ chart, curveMode }: GrowthChartProps) {
+  const series = curveMode === 'zscore' ? Z_SERIES : PERCENTILE_SERIES;
+
+  let minY = Infinity;
+  let maxY = -Infinity;
+  for (const row of chart.data) {
+    for (const s of series) {
+      const val = row[s.key];
+      if (typeof val === 'number' && Number.isFinite(val)) {
+        if (val < minY) minY = val;
+        if (val > maxY) maxY = val;
+      }
+    }
+  }
+  if (chart.patientPoint && Number.isFinite(chart.patientPoint.value)) {
+    minY = Math.min(minY, chart.patientPoint.value);
+    maxY = Math.max(maxY, chart.patientPoint.value);
+  }
+
+  const yPad = Number.isFinite(minY) && Number.isFinite(maxY) ? Math.max(0.5, (maxY - minY) * 0.06) : 1;
+  const yDomain: [number | 'auto', number | 'auto'] =
+    Number.isFinite(minY) && Number.isFinite(maxY)
+      ? [Math.floor((minY - yPad) * 10) / 10, Math.ceil((maxY + yPad) * 10) / 10]
+      : ['auto', 'auto'];
 
   return (
-    <div className="h-64 w-full mt-4">
-      <h3 className="text-center font-medium text-sm text-slate-700 mb-2">{title}</h3>
-      <ResponsiveContainer width="100%" height="100%">
-        <LineChart data={combinedData} margin={{ top: 5, right: 20, left: 0, bottom: 15 }}>
-          <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#e2e8f0" />
-          <XAxis 
-            dataKey="age" 
-            type="number"
-            domain={['dataMin', 'dataMax']}
-            label={{ value: xAxisLabel, position: 'insideBottom', offset: -10, style: { fontSize: 12, fill: '#64748b' } }} 
-            tick={{ fontSize: 12, fill: '#64748b' }}
-          />
-          <YAxis 
-            domain={['auto', 'auto']}
-            label={{ value: yAxisLabel, angle: -90, position: 'insideLeft', style: { fontSize: 12, fill: '#64748b' } }} 
-            tick={{ fontSize: 12, fill: '#64748b' }}
-          />
-          <Tooltip 
-            formatter={(value) => value.toFixed(1)} 
-            labelFormatter={(label) => `${label} ${xAxisLabel.includes('meses') ? 'meses' : 'anos'}`} 
-          />
-          <Legend wrapperStyle={{ fontSize: '11px' }} />
-          <Line type="monotone" dataKey="p3" name="P3" stroke="#ef4444" strokeWidth={1} dot={false} />
-          <Line type="monotone" dataKey="p15" name="P15" stroke="#f59e0b" strokeWidth={1} dot={false} />
-          <Line type="monotone" dataKey="p50" name="P50" stroke="#10b981" strokeWidth={2} dot={false} />
-          <Line type="monotone" dataKey="p85" name="P85" stroke="#f59e0b" strokeWidth={1} dot={false} />
-          <Line type="monotone" dataKey="p97" name="P97" stroke="#ef4444" strokeWidth={1} dot={false} />
-          
-          {/* Render patient data if present */}
-          {patientData && (
-             <Line 
-               dataKey="patientValue" 
-               name="Paciente" 
-               stroke="#3b82f6" 
-               strokeWidth={0} 
-               dot={{ r: 5, fill: '#3b82f6', strokeWidth: 2, stroke: '#fff' }} 
-               activeDot={{ r: 7 }} 
-               data={[{ age: patientData.age, patientValue: patientData.value }]}
-             />
-          )}
-        </LineChart>
-      </ResponsiveContainer>
+    <div className="rounded-xl border border-slate-200 bg-white p-3.5 sm:p-4 flex flex-col gap-2">
+      <div className="flex items-start justify-between gap-2 flex-wrap">
+        <div className="min-w-0">
+          <h4 className="text-sm font-semibold text-slate-900 truncate">{chart.title}</h4>
+          <p className="text-[11px] text-slate-500">{chart.subtitle}</p>
+        </div>
+        {chart.patientPoint && (
+          <div className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-teal-50 border border-teal-200 text-[11px] font-semibold text-teal-900 shrink-0">
+            <span className="w-2 h-2 rounded-full bg-teal-700" />
+            <span>
+              {formatNumberPt(chart.patientPoint.value, chart.unit === 'kg' ? 2 : 1)} {chart.unit}
+            </span>
+            {typeof chart.patientPoint.zScore === 'number' && (
+              <span className="text-teal-700">· Z {formatZScorePt(chart.patientPoint.zScore)}</span>
+            )}
+          </div>
+        )}
+      </div>
+
+      <div className="h-64 w-full">
+        <ResponsiveContainer width="100%" height="100%">
+          <LineChart data={chart.data} margin={{ top: 8, right: 14, left: 2, bottom: 18 }}>
+            <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
+            <XAxis
+              dataKey="x"
+              type="number"
+              domain={['dataMin', 'dataMax']}
+              ticks={chart.xTicks}
+              tickFormatter={(v) => String(Math.round(Number(v) * 10) / 10).replace('.', ',')}
+              label={{
+                value: chart.xAxisLabel,
+                position: 'insideBottom',
+                offset: -10,
+                style: { fontSize: 11, fill: '#64748b' },
+              }}
+              tick={{ fontSize: 11, fill: '#64748b' }}
+            />
+            <YAxis
+              domain={yDomain}
+              width={42}
+              tickFormatter={(v) => String(Math.round(Number(v) * 10) / 10).replace('.', ',')}
+              label={{
+                value: chart.yAxisLabel,
+                angle: -90,
+                position: 'insideLeft',
+                offset: 8,
+                style: { fontSize: 11, fill: '#64748b' },
+              }}
+              tick={{ fontSize: 11, fill: '#64748b' }}
+            />
+            <Tooltip
+              formatter={(value: unknown, name: unknown) => {
+                if (typeof value !== 'number' || !Number.isFinite(value)) return ['-', String(name ?? '')];
+                return [`${formatNumberPt(value, chart.unit === 'kg' ? 2 : 1)} ${chart.unit}`, String(name ?? '')];
+              }}
+              labelFormatter={(label: unknown) => {
+                const num = Number(label);
+                return Number.isFinite(num)
+                  ? `${formatNumberPt(num, chart.xUnitSuffix === 'anos' ? 1 : 0)} ${chart.xUnitSuffix}`
+                  : String(label ?? '');
+              }}
+              contentStyle={{
+                fontSize: '12px',
+                borderRadius: '8px',
+                borderColor: '#e2e8f0',
+              }}
+            />
+            {series.map((s) => (
+              <Line
+                key={s.key}
+                type="monotone"
+                dataKey={s.key}
+                name={s.name}
+                stroke={s.color}
+                strokeWidth={s.width}
+                strokeDasharray={s.dash}
+                dot={false}
+                activeDot={{ r: 3.5 }}
+                isAnimationActive={false}
+              />
+            ))}
+            {chart.patientPoint && (
+              <ReferenceLine
+                x={chart.patientPoint.x}
+                stroke="#0f766e"
+                strokeDasharray="3 3"
+                strokeOpacity={0.5}
+              />
+            )}
+            {chart.patientPoint && (
+              <ReferenceDot
+                x={chart.patientPoint.x}
+                y={chart.patientPoint.value}
+                r={5.5}
+                fill="#0f766e"
+                stroke="#ffffff"
+                strokeWidth={2}
+                ifOverflow="extendDomain"
+              />
+            )}
+          </LineChart>
+        </ResponsiveContainer>
+      </div>
     </div>
   );
 }
