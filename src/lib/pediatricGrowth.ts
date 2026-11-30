@@ -400,10 +400,11 @@ export async function runPediatricAssessment(params: {
   } else {
     const exactDays = Math.max(
       0,
-      Math.round(
+      Math.floor(
         (params.years || 0) * DAYS_PER_YEAR +
           (params.months || 0) * DAYS_PER_MONTH +
-          (params.days || 0)
+          (params.days || 0) +
+          1e-6
       )
     );
     // Construct UTC-exact synthetic dates so calculateAll computes exact ageInDays === exactDays
@@ -498,6 +499,20 @@ export async function runPediatricAssessment(params: {
     };
   });
 
+  let chronologicalLabelPt = formatAge(assessment.age.chronologicalDays, PT_AGE_STRINGS);
+  if (params.ageMode === 'manual') {
+    const parts: string[] = [];
+    const y = params.years || 0;
+    const m = params.months || 0;
+    const d = params.days || 0;
+    if (y > 0) parts.push(`${Number.isInteger(y) ? y : formatNumberPt(y, 1)} ${y === 1 ? 'ano' : 'anos'}`);
+    if (m > 0) parts.push(`${Number.isInteger(m) ? m : formatNumberPt(m, 1)} ${m === 1 ? 'mês' : 'meses'}`);
+    if (d > 0 || parts.length === 0) {
+      parts.push(`${Number.isInteger(d) ? d : formatNumberPt(d, 0)} ${d === 1 ? 'dia' : 'dias'}`);
+    }
+    chronologicalLabelPt = parts.join(' e ');
+  }
+
   return {
     sex: params.sex,
     reference: params.reference,
@@ -506,7 +521,7 @@ export async function runPediatricAssessment(params: {
     effectiveDays,
     effectiveMonths,
     effectiveYears,
-    chronologicalLabelPt: formatAge(assessment.age.chronologicalDays, PT_AGE_STRINGS),
+    chronologicalLabelPt,
     correctedLabelPt: assessment.age.isCorrected
       ? formatAge(assessment.age.correctedDays, PT_AGE_STRINGS)
       : undefined,

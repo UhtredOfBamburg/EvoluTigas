@@ -23,22 +23,26 @@ interface GrowthChartProps {
 }
 
 const Z_SERIES = [
-  { key: 'zNeg3', name: 'Z -3', color: '#dc2626', width: 1.1, dash: '4 3' },
-  { key: 'zNeg2', name: 'Z -2', color: '#ef4444', width: 1.5, dash: undefined },
-  { key: 'zNeg1', name: 'Z -1', color: '#f59e0b', width: 1.1, dash: '3 3' },
-  { key: 'z0', name: 'Z 0 (Mediana)', color: '#059669', width: 2.2, dash: undefined },
-  { key: 'zPos1', name: 'Z +1', color: '#f59e0b', width: 1.1, dash: '3 3' },
-  { key: 'zPos2', name: 'Z +2', color: '#ef4444', width: 1.5, dash: undefined },
-  { key: 'zPos3', name: 'Z +3', color: '#dc2626', width: 1.1, dash: '4 3' },
+  { key: 'zPos3', name: 'Z +3', color: '#dc2626', width: 1.1, dash: '4 3', order: 1 },
+  { key: 'zPos2', name: 'Z +2', color: '#ef4444', width: 1.5, dash: undefined, order: 2 },
+  { key: 'zPos1', name: 'Z +1', color: '#f59e0b', width: 1.1, dash: '3 3', order: 3 },
+  { key: 'z0', name: 'Z 0 (Mediana)', color: '#059669', width: 2.2, dash: undefined, order: 4 },
+  { key: 'zNeg1', name: 'Z −1', color: '#f59e0b', width: 1.1, dash: '3 3', order: 5 },
+  { key: 'zNeg2', name: 'Z −2', color: '#ef4444', width: 1.5, dash: undefined, order: 6 },
+  { key: 'zNeg3', name: 'Z −3', color: '#dc2626', width: 1.1, dash: '4 3', order: 7 },
 ] as const;
 
 const PERCENTILE_SERIES = [
-  { key: 'p3', name: 'P3', color: '#ef4444', width: 1.4, dash: undefined },
-  { key: 'p15', name: 'P15', color: '#f59e0b', width: 1.2, dash: '3 3' },
-  { key: 'p50', name: 'P50 (Mediana)', color: '#059669', width: 2.2, dash: undefined },
-  { key: 'p85', name: 'P85', color: '#f59e0b', width: 1.2, dash: '3 3' },
-  { key: 'p97', name: 'P97', color: '#ef4444', width: 1.4, dash: undefined },
+  { key: 'p97', name: 'P97', color: '#ef4444', width: 1.4, dash: undefined, order: 1 },
+  { key: 'p85', name: 'P85', color: '#f59e0b', width: 1.2, dash: '3 3', order: 2 },
+  { key: 'p50', name: 'P50 (Mediana)', color: '#059669', width: 2.2, dash: undefined, order: 3 },
+  { key: 'p15', name: 'P15', color: '#f59e0b', width: 1.2, dash: '3 3', order: 4 },
+  { key: 'p3', name: 'P3', color: '#ef4444', width: 1.4, dash: undefined, order: 5 },
 ] as const;
+
+const SERIES_ORDER: Record<string, number> = Object.fromEntries(
+  [...Z_SERIES, ...PERCENTILE_SERIES].map((s) => [s.key, s.order])
+);
 
 export function GrowthChart({ chart, curveMode }: GrowthChartProps) {
   const series = curveMode === 'zscore' ? Z_SERIES : PERCENTILE_SERIES;
@@ -70,7 +74,9 @@ export function GrowthChart({ chart, curveMode }: GrowthChartProps) {
       <div className="flex items-start justify-between gap-2 flex-wrap">
         <div className="min-w-0">
           <h4 className="text-sm font-semibold text-slate-900 truncate">{chart.title}</h4>
-          <p className="text-[11px] text-slate-500">{chart.subtitle}</p>
+          <p className="text-[11px] text-slate-500">
+            {chart.subtitle} · Eixo Y em {chart.unit}
+          </p>
         </div>
         {chart.patientPoint && (
           <div className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-teal-50 border border-teal-200 text-[11px] font-semibold text-teal-900 shrink-0">
@@ -87,7 +93,7 @@ export function GrowthChart({ chart, curveMode }: GrowthChartProps) {
 
       <div className="h-64 w-full">
         <ResponsiveContainer width="100%" height="100%">
-          <LineChart data={chart.data} margin={{ top: 8, right: 14, left: 2, bottom: 18 }}>
+          <LineChart data={chart.data} margin={{ top: 8, right: 14, left: 0, bottom: 18 }}>
             <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
             <XAxis
               dataKey="x"
@@ -105,18 +111,12 @@ export function GrowthChart({ chart, curveMode }: GrowthChartProps) {
             />
             <YAxis
               domain={yDomain}
-              width={42}
+              width={44}
               tickFormatter={(v) => String(Math.round(Number(v) * 10) / 10).replace('.', ',')}
-              label={{
-                value: chart.yAxisLabel,
-                angle: -90,
-                position: 'insideLeft',
-                offset: 8,
-                style: { fontSize: 11, fill: '#64748b' },
-              }}
               tick={{ fontSize: 11, fill: '#64748b' }}
             />
             <Tooltip
+              itemSorter={(item) => SERIES_ORDER[String(item.dataKey || '')] ?? 99}
               formatter={(value: unknown, name: unknown) => {
                 if (typeof value !== 'number' || !Number.isFinite(value)) return ['-', String(name ?? '')];
                 return [`${formatNumberPt(value, chart.unit === 'kg' ? 2 : 1)} ${chart.unit}`, String(name ?? '')];
@@ -128,9 +128,11 @@ export function GrowthChart({ chart, curveMode }: GrowthChartProps) {
                   : String(label ?? '');
               }}
               contentStyle={{
-                fontSize: '12px',
+                fontSize: '11px',
+                padding: '6px 9px',
                 borderRadius: '8px',
                 borderColor: '#e2e8f0',
+                lineHeight: '1.35',
               }}
             />
             {series.map((s) => (
