@@ -51,6 +51,9 @@ jobs:
         with:
           path: './dist'
 
+      - name: Aguardar propagação do artefato
+        run: sleep 15
+
       - name: Publicar no GitHub Pages
         id: deployment
         uses: actions/deploy-pages@v4
