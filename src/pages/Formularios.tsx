@@ -39,6 +39,8 @@ import { copyToClipboard } from '@/lib/utils';
 import {
   formatMedicationsToText,
   formatDateBr,
+  brDateToIso,
+  maskDateBrInput,
   groupMirroredFields,
   isPrescriptionField,
   isRequestedExamsField,
@@ -51,11 +53,18 @@ import {
   type VerticalAlignMode,
   type HalfSheetLayoutMode,
 } from '@/lib/formFieldHelpers';
+import {
+  ATESTADO_META_KEYS,
+  buildInitialAtestadoValues,
+  isHcUfgAtestadoTemplate,
+  syncAtestadoValues,
+} from '@/lib/atestadoTemplate';
 import { generateFilledPdf, generateBaseTemplatePdf, downloadPdfBytes } from '@/lib/generateFilledPdf';
 import { prepareFileInlineData } from '@/lib/fileToBase64';
 import { PdfLiveViewer } from '@/components/formularios/PdfLiveViewer';
 import { ExamSelectorBlock } from '@/components/formularios/ExamSelectorBlock';
 import { SusAutocompleteInput } from '@/components/formularios/SusAutocompleteInput';
+import { AtestadoEditorPanel } from '@/components/formularios/AtestadoEditorPanel';
 import {
   isAihTemplate,
   normalizeAihTemplate,
@@ -97,19 +106,6 @@ const VIA_OPTIONS = [
   'Uso Interno',
   'Uso Externo',
 ] as const;
-
-function brDateToIso(br: string): string {
-  const match = (br || '').trim().match(/^(\d{2})\/(\d{2})\/(\d{4})$/);
-  if (!match) return '';
-  return `${match[3]}-${match[2]}-${match[1]}`;
-}
-
-function maskDateBrInput(raw: string): string {
-  const digits = raw.replace(/\D/g, '').slice(0, 8);
-  if (digits.length <= 2) return digits;
-  if (digits.length <= 4) return `${digits.slice(0, 2)}/${digits.slice(2)}`;
-  return `${digits.slice(0, 2)}/${digits.slice(2, 4)}/${digits.slice(4, 8)}`;
-}
 
 export interface FormulariosProps {
   embedded?: boolean;
@@ -270,35 +266,44 @@ export default function Formularios({ embedded = false, isExpanded = false }: Fo
 
     const targetTplId = incomingForm || activeDoc.templateId || templates[0]?.id || 'receita_simples';
     const resolvedTpl = resolveSemanticFormTemplate(targetTplId, templates);
-    const extraValues: Record<string, string> = {};
+    let extraValues: Record<string, string> = {};
     if (resolvedTpl) {
-      resolvedTpl.fields.forEach((f) => {
-        const lower = f.label.toLowerCase();
-        if (locState.patientName && (lower.includes('paciente') || f.id === 'nome')) {
-          extraValues[f.id] = locState.patientName;
-        }
-        if (locState.cid && /\bcid(?:\s*-?\s*10)?\b/.test(lower) && !lower.includes('cidade')) {
-          extraValues[f.id] = locState.cid;
-        }
-        if ((locState.dias || locState.diasAfastamento) && lower.includes('dias')) {
-          extraValues[f.id] = String(locState.dias || locState.diasAfastamento);
-        }
-        if (locState.especialidade && lower.includes('especialidade')) {
-          extraValues[f.id] = locState.especialidade;
-        }
-        if (locState.motivo && (lower.includes('motivo') || lower.includes('sintomas') || lower.includes('justificativa') || lower.includes('observa'))) {
-          extraValues[f.id] = locState.motivo;
-        }
-        if (locState.indicacaoClinica && lower.includes('indica')) {
-          extraValues[f.id] = locState.indicacaoClinica;
-        }
-        if (locState.examesSolicitados && isRequestedExamsField(f, resolvedTpl)) {
-          extraValues[f.id] = locState.examesSolicitados;
-        }
-        if (locState.prescricao && isPrescriptionField(f, resolvedTpl)) {
-          extraValues[f.id] = locState.prescricao;
-        }
-      });
+      if (isHcUfgAtestadoTemplate(resolvedTpl)) {
+        extraValues = buildInitialAtestadoValues({
+          paciente: locState.patientName || activeTab.nome || '',
+          cpf: activeTab.cpf || '',
+          cid: locState.cid || '',
+          dias: String(locState.dias || locState.diasAfastamento || ''),
+        });
+      } else {
+        resolvedTpl.fields.forEach((f) => {
+          const lower = f.label.toLowerCase();
+          if (locState.patientName && (lower.includes('paciente') || f.id === 'nome')) {
+            extraValues[f.id] = locState.patientName;
+          }
+          if (locState.cid && /\bcid(?:\s*-?\s*10)?\b/.test(lower) && !lower.includes('cidade')) {
+            extraValues[f.id] = locState.cid;
+          }
+          if ((locState.dias || locState.diasAfastamento) && lower.includes('dias')) {
+            extraValues[f.id] = String(locState.dias || locState.diasAfastamento);
+          }
+          if (locState.especialidade && lower.includes('especialidade')) {
+            extraValues[f.id] = locState.especialidade;
+          }
+          if (locState.motivo && (lower.includes('motivo') || lower.includes('sintomas') || lower.includes('justificativa') || lower.includes('observa'))) {
+            extraValues[f.id] = locState.motivo;
+          }
+          if (locState.indicacaoClinica && lower.includes('indica')) {
+            extraValues[f.id] = locState.indicacaoClinica;
+          }
+          if (locState.examesSolicitados && isRequestedExamsField(f, resolvedTpl)) {
+            extraValues[f.id] = locState.examesSolicitados;
+          }
+          if (locState.prescricao && isPrescriptionField(f, resolvedTpl)) {
+            extraValues[f.id] = locState.prescricao;
+          }
+        });
+      }
     }
 
     if (mappedMeds || locState.examesSolicitados || locState.motivo || locState.prescricao || locState.fromGuide) {
@@ -358,7 +363,7 @@ export default function Formularios({ embedded = false, isExpanded = false }: Fo
     const initialAligns: Record<string, VerticalAlignMode> = {};
     const autoDemo = buildPatientAutofillValues(activeTab, activeTemplate);
     const savedValues = activeDoc.values || {};
-    const initialValues: Record<string, string> = {};
+    let initialValues: Record<string, string> = {};
 
     activeTemplate.fields.forEach((f) => {
       initialSizes[f.id] = activeDoc.fieldFontSizes?.[f.id] ?? getDefaultFieldFontSize(f);
@@ -372,7 +377,17 @@ export default function Formularios({ embedded = false, isExpanded = false }: Fo
       }
     });
 
-    if (activeTemplate.id === 'atestado' && !initialValues.textoAtestado) {
+    if (isHcUfgAtestadoTemplate(activeTemplate)) {
+      const defaults = buildInitialAtestadoValues({
+        paciente: autoDemo[ATESTADO_META_KEYS.paciente] || '',
+        cpf: autoDemo[ATESTADO_META_KEYS.cpf] || '',
+      });
+      initialValues = syncAtestadoValues({
+        ...defaults,
+        ...savedValues,
+        ...(savedValues[ATESTADO_META_KEYS.paciente] ? {} : autoDemo),
+      });
+    } else if (activeTemplate.id === 'atestado' && !initialValues.textoAtestado) {
       const pName = initialValues.nome || activeTab.nome || '_____________________________________';
       const dias = initialValues.dias || '____';
       const cidPart = initialValues.cid ? ` (CID-10: ${initialValues.cid})` : '';
@@ -437,7 +452,8 @@ export default function Formularios({ embedded = false, isExpanded = false }: Fo
           didUpdate = true;
         }
       });
-      return didUpdate ? updated : prev;
+      if (!didUpdate) return prev;
+      return isHcUfgAtestadoTemplate(activeTemplate) ? syncAtestadoValues(updated) : updated;
     });
     prevTabDemoRef.current = { tabId: activeTab.id, tplId: activeTemplate.id, values: nextAuto };
   }, [
@@ -719,10 +735,13 @@ export default function Formularios({ embedded = false, isExpanded = false }: Fo
     const emptyMeds: MedicationItem[] = [
       { id: '1', via: 'Oral', quantidade: 'CONTÍNUO', item: '', posologia: '' },
     ];
-    setTemplateValues({});
+    const nextValues = isHcUfgAtestadoTemplate(activeTemplate)
+      ? buildInitialAtestadoValues({ dataInicio: '', local: 'Goiânia', dataDoc: todayBr() })
+      : {};
+    setTemplateValues(nextValues);
     setMedications(emptyMeds);
     setSelectedPresetId('');
-    updateActiveDoc({ values: {}, medications: emptyMeds, presetId: '' });
+    updateActiveDoc({ values: nextValues, medications: emptyMeds, presetId: '' });
     toast('Campos limpos.', 'info');
   };
 
@@ -813,17 +832,28 @@ export default function Formularios({ embedded = false, isExpanded = false }: Fo
     }
 
     setIsAutoFilling(true);
+    const isAtestado = isHcUfgAtestadoTemplate(activeTemplate);
     try {
+      const targetFields = isAtestado
+        ? [
+            { id: ATESTADO_META_KEYS.paciente, label: 'Nome completo do paciente', type: 'text' },
+            { id: ATESTADO_META_KEYS.cpf, label: 'CPF do paciente', type: 'text' },
+            { id: ATESTADO_META_KEYS.cid, label: 'CID-10', type: 'text' },
+            { id: ATESTADO_META_KEYS.dias, label: 'Dias de afastamento', type: 'text' },
+            { id: ATESTADO_META_KEYS.dataInicio, label: 'Data de início (DD/MM/AAAA)', type: 'date' },
+          ]
+        : fieldGroups.map((g) => ({
+            id: g.primaryField.id,
+            label: g.label,
+            type: g.primaryField.type,
+          }));
+
       const result = await generate<{
         values?: Record<string, string>;
         medications?: Array<{ via?: string; quantidade?: string; item?: string; posologia?: string }>;
       }>({
         type: 'preencher-formulario-ia',
-        formFields: fieldGroups.map((g) => ({
-          id: g.primaryField.id,
-          label: g.label,
-          type: g.primaryField.type,
-        })),
+        formFields: targetFields,
         customPrompt: aiContextText,
         inlineData: aiScreenshot ? { mimeType: aiScreenshot.mimeType, data: aiScreenshot.data } : undefined,
         parseJson: true,
@@ -846,7 +876,7 @@ export default function Formularios({ embedded = false, isExpanded = false }: Fo
                 }
               }
             });
-            return next;
+            return isAtestado ? syncAtestadoValues(next) : next;
           });
         }
         if (Array.isArray(result.medications) && result.medications.length > 0) {
@@ -949,6 +979,7 @@ export default function Formularios({ embedded = false, isExpanded = false }: Fo
   const quickDocTemplates: Array<{ label: string; type: string }> = [
     { label: '+ Receita', type: 'receita_simples' },
     { label: '+ Controle Esp.', type: 'receita_controle' },
+    { label: '+ Atestado', type: 'atestado' },
     { label: '+ Encam.', type: 'encaminhamento' },
     { label: '+ Exames', type: 'pedido_exames' },
     { label: '+ AIH', type: 'aih' },
@@ -1842,6 +1873,16 @@ export default function Formularios({ embedded = false, isExpanded = false }: Fo
                   </Button>
                 </div>
                 )
+              ) : isHcUfgAtestadoTemplate(activeTemplate) ? (
+                <AtestadoEditorPanel
+                  template={activeTemplate}
+                  values={templateValues}
+                  onChangeAllValues={setTemplateValues}
+                  fieldFontSizes={fieldFontSizes}
+                  fieldAlignments={fieldAlignments}
+                  onAdjustFontSize={adjustGroupFontSize}
+                  onSetAlignment={setGroupAlignment}
+                />
               ) : (
                 fieldGroups.map((group) => {
                   const field = group.primaryField;

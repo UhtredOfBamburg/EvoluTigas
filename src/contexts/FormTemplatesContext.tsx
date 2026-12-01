@@ -4,6 +4,10 @@ import { db, stripUndefined, isFirestoreQuotaError } from '@/lib/firebase';
 import { collection, doc, getDoc, getDocs, setDoc, deleteDoc, query, where } from 'firebase/firestore';
 import { getActiveUserIdFromStorage } from '@/contexts/UserContext';
 import { writeScopedLocalStorage } from '@/hooks/useLocalStorage';
+import {
+  ATESTADO_HCUFG_TEMPLATE_ID,
+  loadOfficialAtestadoTemplate,
+} from '@/lib/atestadoTemplate';
 
 const COLLECTION_NAME = 'formTemplates';
 const LOCAL_TEMPLATES_KEY = 'evolutigas_custom_form_templates_v2';
@@ -304,32 +308,99 @@ export function FormTemplatesProvider({ children }: { children: React.ReactNode 
     };
   }, []);
 
-  const loadTemplatesFromCloud = useCallback(async (uid: string, force = false) => {
-    if (!uid) {
-      setTemplates([]);
-      setPresets([]);
-      return;
-    }
+  const ensureBuiltInOfficialTemplates = useCallback(
+    async (
+      uid: string,
+      baseTemplates: FormTemplate[],
+      baseCommunity: FormTemplate[],
+      allowCloudPersist: boolean
+    ) => {
+      const builtInAtestado = await loadOfficialAtestadoTemplate().catch(() => null);
+      if (!builtInAtestado) return;
 
-    const now = Date.now();
-    if (!force && lastFetchedUidRef.current === uid && now - lastCloudFetchTsRef.current < 30_000) {
-      return;
-    }
-    if (force && lastFetchedUidRef.current === uid && now - lastCloudFetchTsRef.current < 10_000) {
-      return;
-    }
+      const dismissed = loadDismissedOfficialIds(uid);
+      const isPdr = isOfficialTemplateOwner(uid);
+      const isDeletedThisSession = deletedIdsRef.current.has(ATESTADO_HCUFG_TEMPLATE_ID);
 
-    const syncTsKey = `evolutigas_tpl_cloud_sync_ts__${uid}`;
-    let lastSavedSyncTs = 0;
-    try {
-      lastSavedSyncTs = Number(localStorage.getItem(syncTsKey) || '0');
-    } catch {}
-    const localFallbackList = loadLocalTemplates(uid);
-    if (!force && localFallbackList.length > 0 && now - lastSavedSyncTs < 4 * 60 * 60 * 1000) {
-      lastFetchedUidRef.current = uid;
-      lastCloudFetchTsRef.current = now;
-      return;
-    }
+      let nextTemplates = [...baseTemplates];
+      const hasTplInMine = nextTemplates.some(
+        (t) =>
+          t.id === builtInAtestado.id ||
+          t.sourceTemplateId === builtInAtestado.id ||
+          t.sharedPdfSourceId === builtInAtestado.id ||
+          normalizeTplName(t.name) === normalizeTplName(builtInAtestado.name)
+      );
+
+      if (!hasTplInMine && !isDeletedThisSession && (isPdr || !dismissed.has(builtInAtestado.id))) {
+        nextTemplates = [builtInAtestado, ...nextTemplates];
+      }
+
+      let nextCommunity = [...baseCommunity];
+      const hasInComm = nextCommunity.some(
+        (c) =>
+          c.id === builtInAtestado.id ||
+          c.sourceTemplateId === builtInAtestado.id ||
+          normalizeTplName(c.name) === normalizeTplName(builtInAtestado.name)
+      );
+      if (!hasInComm && !isDeletedThisSession) {
+        nextCommunity = [builtInAtestado, ...nextCommunity];
+      }
+
+      const nextTplFp = getTemplatesFingerprint(nextTemplates);
+      if (nextTplFp !== lastSavedTplFpRef.current) {
+        lastSavedTplFpRef.current = nextTplFp;
+        setTemplates(nextTemplates);
+        saveLocalTemplates(uid, nextTemplates);
+      }
+
+      const nextCommFp = getTemplatesFingerprint(nextCommunity);
+      if (nextCommFp !== lastSavedCommFpRef.current) {
+        lastSavedCommFpRef.current = nextCommFp;
+        setCommunityTemplates(nextCommunity);
+        saveLocalCommunityTemplates(nextCommunity);
+      }
+
+      if (
+        allowCloudPersist &&
+        isPdr &&
+        !isDeletedThisSession &&
+        !uploadedRescueIdsRef.current.has(ATESTADO_HCUFG_TEMPLATE_ID)
+      ) {
+        uploadedRescueIdsRef.current.add(ATESTADO_HCUFG_TEMPLATE_ID);
+        persistTemplateToFirestore(builtInAtestado).catch(() => {});
+      }
+    },
+    []
+  );
+
+  const loadTemplatesFromCloud = useCallback(
+    async (uid: string, force = false) => {
+      if (!uid) {
+        setTemplates([]);
+        setPresets([]);
+        return;
+      }
+
+      const now = Date.now();
+      if (!force && lastFetchedUidRef.current === uid && now - lastCloudFetchTsRef.current < 30_000) {
+        return;
+      }
+      if (force && lastFetchedUidRef.current === uid && now - lastCloudFetchTsRef.current < 10_000) {
+        return;
+      }
+
+      const syncTsKey = `evolutigas_tpl_cloud_sync_ts__${uid}`;
+      let lastSavedSyncTs = 0;
+      try {
+        lastSavedSyncTs = Number(localStorage.getItem(syncTsKey) || '0');
+      } catch {}
+      const localFallbackList = loadLocalTemplates(uid);
+      if (!force && localFallbackList.length > 0 && now - lastSavedSyncTs < 4 * 60 * 60 * 1000) {
+        lastFetchedUidRef.current = uid;
+        lastCloudFetchTsRef.current = now;
+        await ensureBuiltInOfficialTemplates(uid, localFallbackList, loadLocalCommunityTemplates(), false);
+        return;
+      }
 
     lastFetchedUidRef.current = uid;
     lastCloudFetchTsRef.current = now;
@@ -556,19 +627,8 @@ export function FormTemplatesProvider({ children }: { children: React.ReactNode 
 
       loadedTemplates.sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
 
-      const nextTplFp = getTemplatesFingerprint(loadedTemplates);
-      if (nextTplFp !== lastSavedTplFpRef.current) {
-        lastSavedTplFpRef.current = nextTplFp;
-        setTemplates(loadedTemplates);
-        saveLocalTemplates(uid, loadedTemplates);
-      }
-
-      const nextCommFp = getTemplatesFingerprint(commList);
-      if (nextCommFp !== lastSavedCommFpRef.current) {
-        lastSavedCommFpRef.current = nextCommFp;
-        setCommunityTemplates(commList);
-        saveLocalCommunityTemplates(commList);
-      }
+      const hasCloudBuiltInAtestado = allCloudTemplates.some((t) => t.id === ATESTADO_HCUFG_TEMPLATE_ID);
+      await ensureBuiltInOfficialTemplates(uid, loadedTemplates, commList, !hasCloudBuiltInAtestado);
 
       try {
         localStorage.setItem(syncTsKey, String(Date.now()));
@@ -577,10 +637,13 @@ export function FormTemplatesProvider({ children }: { children: React.ReactNode 
       console.warn('Firestore fetch fallback to localStorage:', error);
       lastFetchedUidRef.current = null;
       if (isFirestoreQuotaError(error)) setFirestoreQuotaError(true);
-      setTemplates(loadLocalTemplates(uid));
-      setCommunityTemplates(loadLocalCommunityTemplates());
+      const localList = loadLocalTemplates(uid);
+      const commLocal = loadLocalCommunityTemplates();
+      setTemplates(localList);
+      setCommunityTemplates(commLocal);
+      await ensureBuiltInOfficialTemplates(uid, localList, commLocal, false);
     }
-  }, []);
+  }, [ensureBuiltInOfficialTemplates]);
 
   useEffect(() => {
     const uid = activeUserId;

@@ -604,23 +604,44 @@ export async function generateFilledPdf(
       continue;
     }
 
-    const lineHeight = fontSize * 1.22;
+    const lineHeightRatio = field.lineHeight ?? 1.22;
+    const lineHeight = fontSize * lineHeightRatio;
     const isSingleLine = field.type === 'text' || field.type === 'date';
     const maxLines = isSingleLine ? 1 : Math.max(1, Math.floor((boxH + lineHeight * 0.35) / lineHeight));
     const lines = wrapText(value, font, fontSize, Math.max(boxW - 4, 12)).slice(0, maxLines);
+    const hAlign = field.textAlign || 'left';
+
+    if (field.coverBackground) {
+      page.drawRectangle({
+        x: boxX,
+        y: height - boxYTop - boxH,
+        width: boxW,
+        height: boxH,
+        color: rgb(1, 1, 1),
+      });
+    }
 
     lines.forEach((line, i) => {
       const yOffset = isSingleLine
         ? computeSingleLineY(fontSize)
         : height - boxYTop - fontSize - 1 - i * lineHeight;
 
+      let xPos = boxX + 2;
+      if (hAlign === 'center') {
+        const lineW = font.widthOfTextAtSize(line, fontSize);
+        xPos = boxX + Math.max(0, (boxW - lineW) / 2);
+      } else if (hAlign === 'right') {
+        const lineW = font.widthOfTextAtSize(line, fontSize);
+        xPos = boxX + Math.max(2, boxW - 2 - lineW);
+      }
+
       page.drawText(line, {
-        x: boxX + 2,
+        x: xPos,
         y: yOffset,
         size: fontSize,
         font,
         color: rgb(0.04, 0.04, 0.08),
-        maxWidth: Math.max(boxW - 4, 12),
+        ...(hAlign === 'left' ? { maxWidth: Math.max(boxW - 4, 12) } : {}),
       });
     });
   }

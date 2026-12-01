@@ -12,6 +12,12 @@ import {
   type VerticalAlignMode,
 } from '@/lib/formFieldHelpers';
 import { isAihTemplate } from '@/lib/aihFieldsLayout';
+import {
+  ATESTADO_META_KEYS,
+  buildInitialAtestadoValues,
+  isHcUfgAtestadoTemplate,
+  syncAtestadoValues,
+} from '@/lib/atestadoTemplate';
 
 export { todayBr };
 
@@ -88,6 +94,20 @@ export function resolveSemanticFormTemplate(
   if (targetType === 'aih') {
     return list.find((t) => isAihTemplate(t));
   }
+  if (targetType === 'atestado') {
+    return (
+      list.find((t) => isHcUfgAtestadoTemplate(t)) ||
+      list.find(
+        (t) =>
+          t.category === 'atestado' ||
+          (t.name || '')
+            .toLowerCase()
+            .normalize('NFD')
+            .replace(/[\u0300-\u036f]/g, '')
+            .includes('atestado')
+      )
+    );
+  }
   return undefined;
 }
 
@@ -101,6 +121,12 @@ export function buildPatientAutofillValues(
 ): Record<string, string> {
   if (!template) return {};
   const mapped: Record<string, string> = {};
+
+  if (isHcUfgAtestadoTemplate(template)) {
+    if (tab.nome) mapped[ATESTADO_META_KEYS.paciente] = tab.nome;
+    if (tab.cpf) mapped[ATESTADO_META_KEYS.cpf] = tab.cpf;
+    return mapped;
+  }
 
   template.fields.forEach((f: FormField) => {
     const rawLower = (f.label || '')
@@ -451,6 +477,7 @@ export function PatientTabsProvider({ children }: { children: React.ReactNode })
         receita_controle: 'Controle Especial',
         encaminhamento: 'Encaminhamento',
         pedido_exames: 'Pedido de Exames',
+        atestado: 'Atestado Médico',
         aih: 'AIH SUS',
       };
       const defaultTitle =
@@ -460,10 +487,22 @@ export function PatientTabsProvider({ children }: { children: React.ReactNode })
       const autoDemoValues = resolvedTpl
         ? buildPatientAutofillValues(activeTab, resolvedTpl)
         : {};
-      const nextValues: Record<string, string> = {
+      let nextValues: Record<string, string> = {
         ...autoDemoValues,
         ...(options.values || {}),
       };
+
+      if (isHcUfgAtestadoTemplate(resolvedTpl)) {
+        nextValues = syncAtestadoValues({
+          ...buildInitialAtestadoValues({
+            paciente: nextValues[ATESTADO_META_KEYS.paciente] || activeTab.nome || '',
+            cpf: nextValues[ATESTADO_META_KEYS.cpf] || activeTab.cpf || '',
+            cid: options.cid || nextValues[ATESTADO_META_KEYS.cid] || '',
+            dias: nextValues[ATESTADO_META_KEYS.dias] || '',
+          }),
+          ...nextValues,
+        });
+      }
 
       if (resolvedTpl) {
         resolvedTpl.fields.forEach((f) => {

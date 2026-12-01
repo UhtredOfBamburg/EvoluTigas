@@ -11,6 +11,10 @@ export interface FormField {
   wNorm: number;
   hNorm: number;
   fontSize?: number;
+  lineHeight?: number;
+  textAlign?: 'left' | 'center' | 'right';
+  /** Opaque white backdrop behind filled text to replace printed underlines underneath. */
+  coverBackground?: boolean;
   required?: boolean;
   /** Uniform character-cell comb rendering (e.g. 7 for CNES, 10 for SIGTAP, 15 for CNS). */
   combCells?: number;

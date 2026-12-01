@@ -286,6 +286,10 @@ export const LivePdfOverlay = React.memo(function LivePdfOverlay({
 
     const isSingleLine = field.type === 'text' || field.type === 'date';
     const safeText = sanitizeWinAnsi(String(value));
+    const hAlign = field.textAlign || 'left';
+    const justifyClass =
+      hAlign === 'center' ? 'justify-center' : hAlign === 'right' ? 'justify-end' : 'justify-start';
+    const coverBgStyle = field.coverBackground ? { backgroundColor: '#FFFFFF' } : {};
 
     if (isSingleLine) {
       return (
@@ -303,8 +307,10 @@ export const LivePdfOverlay = React.memo(function LivePdfOverlay({
             paddingRight: ptToCqw(2),
             paddingBottom: alignMode === 'bottom' ? ptToCqw(1.5) : undefined,
             paddingTop: alignMode === 'top' ? ptToCqw(1) : undefined,
+            textAlign: hAlign,
+            ...coverBgStyle,
           }}
-          className={`absolute flex ${alignItemsClass} whitespace-nowrap overflow-hidden`}
+          className={`absolute flex ${alignItemsClass} ${justifyClass} whitespace-nowrap overflow-hidden`}
         >
           <span className="truncate">{safeText}</span>
         </div>
@@ -320,7 +326,7 @@ export const LivePdfOverlay = React.memo(function LivePdfOverlay({
           width: `${widthPct}%`,
           height: `${heightPct}%`,
           fontSize: ptToCqw(fontSize),
-          lineHeight: 1.22,
+          lineHeight: field.lineHeight ?? 1.22,
           color: '#0A0A14',
           paddingLeft: ptToCqw(2),
           paddingRight: ptToCqw(2),
@@ -328,6 +334,8 @@ export const LivePdfOverlay = React.memo(function LivePdfOverlay({
           whiteSpace: 'pre-wrap',
           overflowWrap: 'break-word',
           wordBreak: 'break-word',
+          textAlign: hAlign,
+          ...coverBgStyle,
         }}
         className="absolute overflow-hidden"
       >

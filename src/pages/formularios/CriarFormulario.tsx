@@ -960,6 +960,43 @@ export default function CriarFormulario() {
                       </button>
                     </div>
                   </div>
+                  {activeField.type !== 'checkbox' && (
+                    <>
+                      <div className="flex items-center justify-between pt-1">
+                        <Label className="text-xs text-slate-500">Alinhamento</Label>
+                        <div className="inline-flex rounded-md border border-slate-200 bg-white overflow-hidden text-[11px]">
+                          {(['left', 'center', 'right'] as const).map((al) => (
+                            <button
+                              key={al}
+                              type="button"
+                              onClick={() => updateField(activeField.id, { textAlign: al })}
+                              className={`px-2 py-1 font-medium transition-colors ${
+                                (activeField.textAlign || 'left') === al
+                                  ? 'bg-teal-600 text-white'
+                                  : 'text-slate-600 hover:bg-slate-50'
+                              }`}
+                            >
+                              {al === 'left' ? 'Esq.' : al === 'center' ? 'Centro' : 'Dir.'}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                      <label className="flex items-start gap-2 pt-1 cursor-pointer select-none">
+                        <input
+                          type="checkbox"
+                          checked={Boolean(activeField.coverBackground)}
+                          onChange={(e) =>
+                            updateField(activeField.id, { coverBackground: e.target.checked })
+                          }
+                          className="mt-0.5 w-3.5 h-3.5 rounded accent-teal-600"
+                        />
+                        <span className="text-[11px] text-slate-600 leading-snug">
+                          <strong>Substituir linha atrás do texto</strong> (cobre traços{' '}
+                          <span className="font-mono">____</span> com fundo branco ao preencher)
+                        </span>
+                      </label>
+                    </>
+                  )}
                 </CardContent>
               </Card>
             )}
